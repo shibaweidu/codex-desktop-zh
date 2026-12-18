@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
@@ -13,11 +14,11 @@ internal static class WorkspaceTests {
     private static void Check(bool condition, string name) { if(!condition)throw new Exception(name);count++;Console.WriteLine("PASS "+name); }
     private static void Reject(Action action,string name) {try{action();}catch(Exception){Check(true,name);return;}throw new Exception("Expected rejection: "+name);}
     public static int Main(string[] args) {try{Run();
-        if(args.Length==5&&(args[0]=="--write-verifier" || args[0]=="--write-installer")) {
+        if(args.Length==5&&(args[0]=="--write-verifier" || args[0]=="--write-installer" || args[0]=="--write-confirmed-installer")) {
             var package=args[2];string sha;
             using(var input=File.OpenRead(package))using(var algorithm=SHA256.Create())sha=BitConverter.ToString(algorithm.ComputeHash(input)).Replace("-","");
             var verificationPlan=new CodexDownloadPlan{Platform="windows",Architecture=args[4],PackageVersion=args[3],PackageFamilyName="OpenAI.Codex_2p2nqsd0c76g0",Length=new FileInfo(package).Length,Sha256=sha};
-            var script=args[0]=="--write-installer" ? CodexDownloads.BuildWindowsInstallScript(verificationPlan,package) : CodexDownloads.BuildWindowsVerificationScript(verificationPlan,package);
+            var script=args[0]=="--write-verifier" ? CodexDownloads.BuildWindowsVerificationScript(verificationPlan,package) : CodexDownloads.BuildWindowsInstallScript(verificationPlan,package,args[0]=="--write-confirmed-installer");
             File.WriteAllText(args[1],script,new UTF8Encoding(true));return 0;
         }
         if(args.Length>0) {
@@ -28,6 +29,30 @@ internal static class WorkspaceTests {
             }
         }var scriptPath=Environment.GetEnvironmentVariable("CODEX_ZH_TEST_SCRIPT");if(!String.IsNullOrWhiteSpace(scriptPath)&&!String.IsNullOrWhiteSpace(generatedInstallScript))File.WriteAllText(scriptPath,generatedInstallScript,new UTF8Encoding(false));Console.WriteLine("workspace_tests="+count+" passed");return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
     private static void Run() {
+        var calls=new List<bool>();
+        var prompts=0;
+        var busy=new ProcessResult { ExitCode=1, Error="MSIX_IN_USE: 0x80073D02", Output="MSIX_DEPLOY_START" };
+        Func<bool,Task<ProcessResult>> deploy=force=>{calls.Add(force);return Task.FromResult(busy);};
+        var cancelled=CodexDownloads.DeployWindowsAsync(deploy,()=>{prompts++;return false;},()=>false).GetAwaiter().GetResult();
+        Check(cancelled==null && prompts==1 && calls.SequenceEqual(new[]{false}),"cancel_in_use_prompt_never_forces_shutdown");
+        calls.Clear();prompts=0;
+        var stillBusy=CodexDownloads.DeployWindowsAsync(deploy,()=>{prompts++;return true;},()=>false).GetAwaiter().GetResult();
+        Check(stillBusy==busy && prompts==1 && calls.SequenceEqual(new[]{false,true}),"confirmed_in_use_retry_only_once");
+        calls.Clear();
+        var running=false;
+        try {
+            CodexDownloads.DeployWindowsAsync(deploy,()=>{running=true;return true;},()=>running).GetAwaiter().GetResult();
+            throw new Exception("Reopened Codex should stop deployment");
+        } catch(InvalidOperationException) {
+            Check(running && calls.SequenceEqual(new[]{false}),"codex_reopened_during_confirmation_blocks_retry");
+        }
+        calls.Clear();prompts=0;
+        try {
+            CodexDownloads.DeployWindowsAsync(deploy,()=>{prompts++;return true;},()=>true).GetAwaiter().GetResult();
+            throw new Exception("Running Codex should block shutdown prompt");
+        } catch(InvalidOperationException) {
+            Check(prompts==0 && calls.SequenceEqual(new[]{false}),"codex_reopened_during_deployment_skips_shutdown_prompt");
+        }
         var serializer=new JavaScriptSerializer();
         var hash=Enumerable.Range(0,32).Select(x=>(byte)x).ToArray();
         var win=new Dictionary<string,object>{{"downloadable",true},{"appVersion","26.1.2"},{"version","26.1.9.0"},{"contentLength",3},{"catalog",new Dictionary<string,object>{{"hashAlgorithm","SHA256"},{"hash",Convert.ToBase64String(hash)},{"packageFamilyName","OpenAI.Codex_2p2nqsd0c76g0"}}}};

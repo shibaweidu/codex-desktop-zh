@@ -270,7 +270,7 @@ namespace CodexZhLauncher
                     return;
                 }
                 var confirmation=MessageBox.Show(this,"将通过 Windows 为当前账户安装社区镜像中的 Codex "+downloadedPlan.PackageVersion+"。请确认已保存工作并退出 Codex。是否继续？",
-                    "确认安装 Codex 更新",MessageBoxButton.YesNo,MessageBoxImage.Warning);
+                    "确认安装 Codex 更新",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
                 if(confirmation!=MessageBoxResult.Yes){downloadStatus.Text="下载包已保留，可稍后安装。";return;}
                 if(CodexDiscovery.CountRunningCodexProcesses(installed??currentInstall)>0)
                 {
@@ -280,12 +280,15 @@ namespace CodexZhLauncher
 
                 downloadStatus.Text="Windows 正在复核安装包并部署。系统繁忙时，这一步可能需要几分钟。";
                 AppendLog("开始通过 Windows AppX 为当前账户部署 Codex " + downloadedPlan.PackageVersion,TextSecondary);
-                ProcessResult result;
-                using (new FileStream(downloadedFile,FileMode.Open,FileAccess.Read,FileShare.Read))
-                    result=await RunCodexDeploymentScriptAsync(CodexDownloads.BuildWindowsInstallScript(downloadedPlan,downloadedFile));
-
+                var result=await CodexDownloads.DeployWindowsAsync(DeployVerifiedPackageAsync,ConfirmTargetShutdown,
+                    ()=>CodexDiscovery.CountRunningCodexProcesses(installed??currentInstall)>0);
+                if(result==null)
+                {
+                    downloadStatus.Text="已取消关闭后台组件，安装包已保留，可稍后重试系统安装。";
+                    AppendLog(downloadStatus.Text,TextSecondary);
+                    return;
+                }
                 var details=DeploymentDetails(result);
-                AppendLog(details,result.ExitCode==0?TextSecondary:Warning);
                 downloadStatus.Text="正在确认当前账户的 Codex 注册版本…";
                 CodexInstall registered=null;
                 for(var attempt=0;attempt<6;attempt++)
@@ -296,7 +299,11 @@ namespace CodexZhLauncher
                     if(result.ExitCode!=0 && result.Output.IndexOf("MSIX_DEPLOY_START",StringComparison.Ordinal)<0)break;
                 }
                 if(registered==null||CodexDownloads.NeedsUpdate(registered.Version,downloadedPlan.PackageVersion))
+                {
+                    if(CodexDownloads.IsPackageInUse(result))
+                        throw new InvalidOperationException("重试后仍有资源被占用（0x80073D02）。安装包已保留，请保存工作并重启电脑，在打开 Codex 前重试。");
                     throw new InvalidOperationException(details+"。当前账户尚未注册目标版本，安装包已保留。");
+                }
                 currentInstall=registered;
                 downloadStatus.Text="Codex 已更新到 "+currentInstall.Version+"。";
                 AppendLog(downloadStatus.Text,Accent);
@@ -311,6 +318,28 @@ namespace CodexZhLauncher
                 SetBusy(false,null,null);
                 UpdatePresentation();
             }
+        }
+        private bool ConfirmTargetShutdown()
+        {
+            downloadStatus.Text="Windows 报告 Codex 仍被占用（0x80073D02）。";
+            return MessageBox.Show(this,
+                downloadStatus.Text+"\n退出浏览器后，Codex 的浏览器扩展宿主等后台组件仍可能在运行。\n\n"+
+                "是否让 Windows 强制关闭 Codex 安装包关联的进程，并用已下载的安装包重试一次？\n"+
+                "进行中的任务可能中断，未保存的内容可能丢失。请选择“否”以保留安装包并稍后重试。",
+                "关闭 Codex 后台组件并更新？",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+        }
+        private async Task<ProcessResult> DeployVerifiedPackageAsync(bool forceTargetShutdown)
+        {
+            if(forceTargetShutdown)
+            {
+                downloadStatus.Text="正在复核安装包，并请求 Windows 关闭 Codex 后台组件后重试…";
+                AppendLog("用户已确认：仅对 OpenAI.Codex 使用 ForceTargetApplicationShutdown，重试一次。",Warning);
+            }
+            ProcessResult result;
+            using(new FileStream(downloadedFile,FileMode.Open,FileAccess.Read,FileShare.Read))
+                result=await RunCodexDeploymentScriptAsync(CodexDownloads.BuildWindowsInstallScript(downloadedPlan,downloadedFile,forceTargetShutdown));
+            AppendLog(DeploymentDetails(result),result.Success?TextSecondary:Warning);
+            return result;
         }
         private static Task<ProcessResult> RunCodexDeploymentScriptAsync(string script)
         {

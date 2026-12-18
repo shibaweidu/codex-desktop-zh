@@ -46,10 +46,13 @@ function Get-AppxPackage {
     [PSCustomObject]@{Version=[version]$deployment.Version;Status='Ok';PackageFamilyName='OpenAI.Codex_2p2nqsd0c76g0';PackageFullName="OpenAI.Codex_$($deployment.Version)_x64__2p2nqsd0c76g0"}
 }
 function Add-AppxPackage {
-    param($LiteralPath)
+    param($LiteralPath,[switch]$ForceTargetApplicationShutdown,[switch]$ForceApplicationShutdown)
     if($LiteralPath -ne $package){throw 'Unexpected installer path'}
+    if($ForceApplicationShutdown -or $args.Count){throw 'Unexpected deployment options'}
+    if($ForceTargetApplicationShutdown.IsPresent -ne ($deployment.Result -eq 'confirmed')){throw 'Expected target-only shutdown exclusively on confirmed retry'}
     $deployment.Count++
-    if($deployment.Result -eq 'success'){$deployment.Version='26.1.9.0'}
+    if($deployment.Result -eq 'busy'){throw 'Deployment failed with HRESULT: 0x80073D02, resources in use'}
+    if($deployment.Result -in @('success','confirmed')){$deployment.Version='26.1.9.0'}
 }
 try {
     New-Package
@@ -95,6 +98,22 @@ try {
     $output=& $installer
     if($deployment.Count -ne 2 -or -not ($output -match 'already current or newer')){throw 'Newer package should not deploy'}
     Write-Host 'PASS concurrent_newer_registration_skips_deployment'
+    $deployment.Version='26.1.8.0'
+    $deployment.Result='busy'
+    try {
+        & $installer | Out-Null
+        throw 'Expected in-use deployment to fail'
+    } catch {
+        if($_.Exception.Message -notlike 'MSIX_IN_USE:*0x80073D02*'){throw}
+    }
+    if($deployment.Count -ne 3){throw 'Unexpected retry without confirmation'}
+    Write-Host 'PASS in_use_identified_without_automatic_shutdown'
+    $deployment.Result='confirmed'
+    $null=& $TestExecutable '--write-confirmed-installer' $installer $package '26.1.9.0' 'x64'
+    if($LASTEXITCODE -ne 0){throw 'Cannot generate confirmed MSIX installer'}
+    $output=& $installer
+    if($deployment.Count -ne 4 -or -not ($output -match 'MSIX_DEPLOY_REGISTERED')){throw 'Confirmed update was not registered'}
+    Write-Host 'PASS confirmed_retry_closes_target_package_only'
 }finally{
     # Explicitly scoped disposable fixtures only; no real app is installed or closed.
     Remove-Item -LiteralPath $testDirectory -Recurse -Force

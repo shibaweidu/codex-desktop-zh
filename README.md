@@ -23,7 +23,7 @@ An open-source Codex Desktop Chinese localization tool for Windows and macOS, wi
 
 [全部版本与更新说明](https://github.com/shibaweidu/codex-desktop-zh/releases) · [SHA-256 校验文件](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/SHA256SUMS.txt) · [Windows 教程](docs/WINDOWS.md) · [macOS 教程](docs/MACOS.md) · [问题排查](docs/TROUBLESHOOTING.md)
 
-当前版本：**[v0.8.3](https://github.com/shibaweidu/codex-desktop-zh/releases/tag/v0.8.3)**。本次修复新版 Codex 的语言设置与 Windows 菜单兼容问题，新增“修复并验证（不重启）”。以上下载入口始终指向最新正式版，详见 [更新记录](CHANGELOG.md)。
+当前版本：**[v0.8.4](https://github.com/shibaweidu/codex-desktop-zh/releases/tag/v0.8.4)**。本次修复 Windows 更新时退出 Codex 和浏览器后仍提示 `0x80073D02` 的问题。以上下载入口始终指向最新正式版，详见 [更新记录](CHANGELOG.md)。
 
 v0.8.2 为 Windows Codex 更新加入直连镜像、断点续传和缓存复用。部署后核对当前账户注册的版本，失败时显示 Windows 返回的错误。安装前继续校验 SHA-256、有效签名及发布者身份。
 

@@ -140,7 +140,24 @@ namespace CodexZhLauncher
                 "){throw 'MSIX identity mismatch'} } finally {$z.Dispose()}; "+
                 "Write-Output ('MSIX verified; signature='+$s.Status+'; publisher='+$s.SignerCertificate.Subject+'; issuer='+$s.SignerCertificate.Issuer); ";
         }
-        internal static string BuildWindowsInstallScript(CodexDownloadPlan plan, string file)
+        internal static bool IsPackageInUse(ProcessResult result)
+        {
+            return !result.Success && (result.Error ?? "").StartsWith("MSIX_IN_USE:",StringComparison.Ordinal);
+        }
+
+        // A null result means the user declined the second, target-only deployment.
+        internal static async Task<ProcessResult> DeployWindowsAsync(Func<bool,Task<ProcessResult>> deploy,
+            Func<bool> confirmShutdown, Func<bool> isRunning)
+        {
+            var result=await deploy(false);
+            if(!IsPackageInUse(result))return result;
+            if(isRunning())throw new InvalidOperationException("Codex 正在运行，请保存工作并退出后重试安装。");
+            if(!confirmShutdown())return null;
+            if(isRunning())throw new InvalidOperationException("检测到 Codex 已重新启动，未执行强制关闭。请保存工作并退出后重试。");
+            return await deploy(true);
+        }
+
+        internal static string BuildWindowsInstallScript(CodexDownloadPlan plan, string file, bool forceTargetShutdown=false)
         {
             return BuildWindowsVerificationScript(plan,file)+
                 "$family="+PowerShellLiteral(plan.PackageFamilyName)+"; $target=[version]"+PowerShellLiteral(plan.PackageVersion)+"; "+
@@ -148,7 +165,12 @@ namespace CodexZhLauncher
                 "$cur=Get-CurrentCodex; if($cur -and [version]$cur.Version -ge $target){Write-Output 'Codex is already current or newer'; exit 0}; "+
                 "$cmd=Get-Command Add-AppxPackage; $deploy=@{}; "+
                 "if($cmd.Parameters.ContainsKey('LiteralPath')){$deploy['LiteralPath']=$file}else{$deploy['Path']=$file}; "+
-                "Write-Output 'MSIX_DEPLOY_START'; Add-AppxPackage @deploy; "+
+                (forceTargetShutdown ?
+                    "if(!$cmd.Parameters.ContainsKey('ForceTargetApplicationShutdown')){throw '当前系统不支持仅关闭目标包，请保存工作并重启电脑后再安装。'}; "+
+                    "$deploy['ForceTargetApplicationShutdown']=$true; " : "")+
+                "Write-Output 'MSIX_DEPLOY_START'; try { Add-AppxPackage @deploy } catch { "+
+                "if($_.Exception.HResult -eq 0x80073D02 -or $_.Exception.Message -match '\\b0x80073D02\\b' -or $_.FullyQualifiedErrorId -match '\\b0x80073D02\\b'){"+
+                "throw ('MSIX_IN_USE: '+$_.Exception.Message)}; throw }; "+
                 "$p=Get-CurrentCodex; if($null -eq $p -or [version]$p.Version -lt $target -or $p.Status -ne 'Ok'){throw 'Windows has not registered a healthy target package'}; "+
                 "Write-Output ('MSIX_DEPLOY_REGISTERED '+$p.PackageFullName)";
         }
