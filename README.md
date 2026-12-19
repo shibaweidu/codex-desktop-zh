@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/shibaweidu/codex-desktop-zh?color=C4B5FD)](https://github.com/shibaweidu/codex-desktop-zh/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-31B77A)
 
-**Codex Desktop 中文汉化增强工具**是一款面向 Windows 和 macOS 的开源 Codex 汉化工具，提供中文界面、菜单翻译、客户端下载更新和主题配色。支持 Windows Microsoft Store、便携版以及 macOS Apple Silicon / Intel 应用。
+**Codex Desktop 中文汉化增强工具**是一款面向 Windows 和 macOS 的开源 Codex 汉化工具，提供中文界面、菜单翻译、客户端下载更新和主题配色。Windows v0.9.0仅下载和更新官方客户端（Microsoft Store / MSIX），不再部署便携副本。macOS 支持 Apple Silicon 和 Intel。
 
 An open-source Codex Desktop Chinese localization tool for Windows and macOS, with menu translation, client updates, and runtime color presets.
 
@@ -23,7 +23,7 @@ An open-source Codex Desktop Chinese localization tool for Windows and macOS, wi
 
 [全部版本与更新说明](https://github.com/shibaweidu/codex-desktop-zh/releases) · [SHA-256 校验文件](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/SHA256SUMS.txt) · [Windows 教程](docs/WINDOWS.md) · [macOS 教程](docs/MACOS.md) · [问题排查](docs/TROUBLESHOOTING.md)
 
-当前版本：**[v0.8.4](https://github.com/shibaweidu/codex-desktop-zh/releases/tag/v0.8.4)**。本次修复 Windows 更新时退出 Codex 和浏览器后仍提示 `0x80073D02` 的问题。以上下载入口始终指向最新正式版，详见 [更新记录](CHANGELOG.md)。
+当前版本 **[v0.9.0](https://github.com/shibaweidu/codex-desktop-zh/releases/tag/v0.9.0)**：Windows 官方客户端安装更新与启动检测修复、macOS 从零下载安装。上方入口指向最新正式版，详见 [更新记录](CHANGELOG.md)。
 
 v0.8.2 为 Windows Codex 更新加入直连镜像、断点续传和缓存复用。部署后核对当前账户注册的版本，失败时显示 Windows 返回的错误。安装前继续校验 SHA-256、有效签名及发布者身份。
 
@@ -37,7 +37,7 @@ v0.8.2 为 Windows Codex 更新加入直连镜像、断点续传和缓存复用�
 
 原生 WPF / SwiftUI 五页工作台包含：**概览、下载 Codex、界面汉化、主题外观、日志诊断**。采用深色界面和淡紫强调色，赞助入口位于左侧栏。客户端下载与汉化工具自身更新是两个独立流程，详见 [下载与更新说明](docs/UPDATES.md)。
 
-- **社区镜像更新**：Windows 和 macOS 均使用 Wangnov 社区镜像，自动识别本机版本与芯片，有新版时下载并校验。Windows 按 MSIX 包版本比较，支持暂停续传与同版本缓存，确认后由 AppX 为当前账户部署并复核注册版本。macOS 先比较应用版本，再比较构建号，确认后校验 Apple 签名、Team ID 和架构并覆盖重启。系统 Applications 目录可能要求 macOS 管理员授权。Windows 更新要求先退出 Codex，便携版使用原安装渠道更新。
+- **系统版安装与更新**。Windows v0.9.0只比较当前账户的系统包版本与镜像 MSIX 版本，相同或更高版本跳过下载。有新版原位更新；未安装时点击“下载并安装”。涉及管理员权限时明确请求授权，取消保留缓存，并提供 Microsoft Store 备用入口。旧便携版不再自动下载更新或删除。macOS 支持首次下载并安装到 `~/Applications/Codex.app`；已有应用在用户确认后验证并更新。
 - **运行时配色**：六款项目自有纯色预设和 12–18 字号预览。仅向本工具启动且进程身份仍可验证的会话添加自有 style，恢复时只移除该 style；不修改客户端文件、原生设置、菜单或代码语法配色。完整页面刷新后可能需要重新应用，不承诺新版 Codex 全部组件均适配。
 - **工具强调色**：只改变工具的主按钮、选中导航和进度强调色，保留深色材质；纸白预设在深色工具中使用淡紫回退以保持可读性。
 - **日志与设置**：日志搜索、提示/错误筛选、复制、导出；支持关闭启动时自动检查更新。
@@ -48,6 +48,8 @@ v0.8.2 为 Windows Codex 更新加入直连镜像、断点续传和缓存复用�
 
 - 自动检测 Microsoft Store 版 Codex Desktop
 - 支持手动选择便携版 `Codex.exe` 或 `ChatGPT.exe`
+- 从社区镜像下载官方签名 MSIX，通过 Windows 安装或原位更新系统版
+- 提供固定启动官方客户端的桌面汉化快捷方式，不会误启动旧便携版
 - 自动检测 `/Applications` 和 `~/Applications` 中的 `Codex.app` / `ChatGPT.app`
 - 原生 SwiftUI macOS 13+ 界面，分别支持 Apple Silicon 与 Intel
 - 使用 Codex 自带中文资源，优先接入新版设置服务，同时保留旧版动态配置与设置桥兼容
@@ -58,8 +60,8 @@ v0.8.2 为 Windows Codex 更新加入直连镜像、断点续传和缓存复用�
 - 深色 WPF / SwiftUI 界面、实时状态和本地诊断日志
 - 启动时自动检查 GitHub Releases，确认后下载、校验、覆盖并重启工具
 - 关于界面提供版本、手动检查更新、反馈支持和项目仓库入口
-- 工具日常运行无需管理员权限；更新系统 Applications 中的 Codex 时，macOS 可能要求管理员授权
-- 不修改 Codex 官方文件，只有用户确认客户端更新后才替换 Codex.app
+- 工具日常运行无需管理员权限；Windows v0.9.0更新含后台沙箱服务的官方客户端时，“立即更新”会请求管理员授权并在更新后恢复服务；macOS 更新系统 Applications 中的 Codex 时也可能要求授权
+- 汉化不修改 Codex 官方文件；下载安装是独立操作，Windows 使用系统包部署，macOS 替换客户端前会确认
 
 ## 下载与使用
 
@@ -71,7 +73,9 @@ v0.8.2 为 Windows Codex 更新加入直连镜像、断点续传和缓存复用�
 | Apple Silicon（M1/M2/M3/M4） | `Codex-Zh-Launcher-macOS-arm64.zip` |
 | Intel Mac | `Codex-Zh-Launcher-macOS-x64.zip` |
 
-Windows 直接运行 EXE。macOS 解压 ZIP 后，将应用拖到“应用程序”，首次启动请右键应用并选择“打开”。若仍被阻止，前往“系统设置 > 隐私与安全性”，在安全性区域为该应用选择“仍要打开”，确认来源后再继续。不要启用“任何来源”，也不要关闭 Gatekeeper。
+Windows 直接运行 EXE。在“下载 Codex”中，已安装系统版会自动比较镜像版本；未安装时点击“下载并安装”，包就绪后点击“继续安装”并授权。只有旧便携版时先确认改用官方客户端，不删除旧文件或迁移数据。更新已有系统版时，运行中的目标需确认关闭，沙箱服务需管理员授权。安装完成后回到概览汉化启动。详见 [Windows 教程](docs/WINDOWS.md)。
+
+macOS 解压 ZIP 后，将应用拖到“应用程序”，首次启动请右键应用并选择“打开”。若仍被阻止，前往“系统设置 > 隐私与安全性”，在安全性区域为该应用选择“仍要打开”，确认来源后再继续。不要启用“任何来源”，也不要关闭 Gatekeeper。
 
 1. 运行对应平台的“Codex 汉化增强工具”。
 2. 等待工具自动检测 Codex Desktop。
@@ -112,14 +116,14 @@ Windows 只处理当前 Store 安装目录或所选便携版目录中的 `Codex.
 - Chromium DevTools 端口：调用 Codex 设置服务或旧设置桥，应用并验证 `localeOverride`
 - 新版 Windows 菜单通过渲染页面的菜单服务翻译；旧版 Windows 与 macOS 使用 Electron 主进程 inspector
 
-两个端口都绑定到 `127.0.0.1`。汉化和配色只使用运行时补丁；用户另行确认客户端更新时，工具会部署 Windows 包或替换 Codex.app。
+两个端口都绑定到 `127.0.0.1`。汉化和配色只使用运行时补丁；Windows 下载页验证 MSIX 后通过 Windows 系统包部署安装或更新；macOS 更新仍需用户确认替换 Codex.app。
 
 ## 兼容性
 
 | 平台 | 安装类型 | 支持状态 |
 |---|---|---|
 | Windows 10/11 x64 | Microsoft Store | 支持 |
-| Windows 10/11 x64 | 便携版 | 支持 |
+| Windows 10/11 x64 | 已有便携版 | 保留汉化兼容，不再提供便携下载安装或更新 |
 | Windows ARM64 | 任意 | 未验证 |
 | macOS 13+ Apple Silicon | App Bundle | 支持 |
 | macOS 13+ Intel | App Bundle | 支持 |
@@ -171,7 +175,7 @@ macOS 日志位于：
 
 ### 工具会修改 Codex 安装包吗？
 
-汉化功能不会修改 `app.asar` 或 Codex 可执行文件。用户确认“下载 Codex”页面中的客户端更新后，会由系统部署新包或替换 Codex.app；详见 [两类更新的区别](docs/UPDATES.md)。
+汉化功能不会修改 `app.asar` 或 Codex 可执行文件。客户端下载更新是另一项操作：Windows v0.9.0仅安装和更新系统包，macOS 替换 Codex.app 前会确认。详见 [两类更新的区别](docs/UPDATES.md)。
 
 ### Windows 提示无法验证发布者怎么办？
 

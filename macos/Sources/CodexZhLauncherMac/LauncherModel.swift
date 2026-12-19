@@ -11,7 +11,7 @@ struct LogEntry: Identifiable {
 
 @MainActor
 final class LauncherModel: ObservableObject {
-    static let version = "0.8.3"
+    static let version = "0.9.0"
     static let sponsorURL = URL(string: "https://www.appkaola.com")!
 
     @Published private(set) var install: CodexInstall?
@@ -73,7 +73,7 @@ final class LauncherModel: ObservableObject {
     var primaryTitle: String { runningCount > 0 ? "关闭并汉化重启" : "汉化并启动" }
     var installTitle: String { install?.displayName ?? "未检测到 Codex" }
     var installDetail: String {
-        guard let install else { return "请手动选择 Codex.app 或 ChatGPT.app" }
+        guard let install else { return "尚未安装？前往“下载 Codex”下载安装，或手动选择已有应用。" }
         return "版本 \(install.version)  ·  \(install.kind)"
     }
 
@@ -95,7 +95,7 @@ final class LauncherModel: ObservableObject {
             if announce { append("已检测到 \(install.displayName)，版本 \(install.version)。") }
         } else {
             statusTitle = "未检测到 Codex"
-            statusDetail = "请手动选择应用"
+            statusDetail = "前往“下载 Codex”安装官方客户端，或手动选择已有应用"
             statusIsWarning = true
             if announce { append("自动检测未找到 Codex.app。") }
         }
@@ -238,20 +238,60 @@ final class LauncherModel: ObservableObject {
         NSWorkspace.shared.open(Self.sponsorURL)
     }
 
-    func checkCodexUpdate(architecture: String) {
+    func checkCodexUpdate(architecture: String, automatic: Bool = false) {
         guard !working else { return }
-        guard let install else { statusTitle = "未检测到 Codex"; statusDetail = "请先选择 Codex.app"; return }
+        refreshDownloadTarget()
+        if automatic && install == nil {
+            downloads.report("尚未检测到 Codex，点击“下载并安装”获取官方客户端。首次安装位置：~/Applications/Codex.app")
+            return
+        }
         downloads.start(install: install, architecture: architecture)
     }
 
     func requestCodexUpdateInstall() {
         guard !working, downloads.file != nil, downloads.plan != nil else { return }
+        refreshDownloadTarget()
+        do { try downloads.request?.validate(current: install) }
+        catch {
+            codexUpdateFailureMessage = error.localizedDescription; showsCodexUpdateFailure = true
+            return
+        }
         showsCodexUpdateConfirmation = true
     }
 
     func installCodexUpdate() {
         showsCodexUpdateConfirmation = false
-        guard !working, let install else { return }
+        guard !working else { return }
+        refreshDownloadTarget()
+        do { try downloads.request?.validate(current: install) }
+        catch {
+            codexUpdateFailureMessage = error.localizedDescription; showsCodexUpdateFailure = true
+            return
+        }
+        if downloads.isFirstInstall {
+            updating = true
+            downloads.report("正在验证官方客户端并安装到 ~/Applications/Codex.app…")
+            Task {
+                defer { updating = false }
+                do {
+                    let ready = try await downloads.installFirst()
+                    install = ready
+                    lastLaunchReport = nil; launchIdentity = nil
+                    refreshRunningState()
+                    statusTitle = "官方客户端安装完成"
+                    statusDetail = ready.bundleURL.path
+                    statusIsWarning = false
+                    downloads.clearPrepared()
+                    downloads.report("Codex \(ready.version) 已安装。请回到概览点击“汉化并启动”；首次打开仍需通过 macOS 安全检查。")
+                } catch {
+                    codexUpdateFailureMessage = error.localizedDescription
+                    downloads.report("安装未完成：\(error.localizedDescription)；已下载包保留，可重试。")
+                    showsCodexUpdateFailure = true
+                }
+            }
+            return
+        }
+        guard let install else { return }
         refreshRunningState()
         guard runningCount == 0 else {
             codexUpdateFailureMessage = "请先保存工作并完全退出 Codex，再重新点击安装更新。不会自动强制关闭正在运行的 Codex。"
@@ -275,6 +315,20 @@ final class LauncherModel: ObservableObject {
                 logger.write("codex.update.prepare.failed \(error.localizedDescription)")
             }
         }
+    }
+
+    func cancelCodexInstall() {
+        showsCodexUpdateConfirmation = false
+        downloads.report("已取消安装，缓存保留。未关闭应用或修改安装目录。")
+    }
+
+    private func refreshDownloadTarget() {
+        // A regular ChatGPT.app is not a Codex installation, even if manual
+        // localization discovery previously selected it.
+        let detected = discovery.detect(bundleIdentifier: "com.openai.codex")
+        if install != detected { lastLaunchReport = nil; launchIdentity = nil }
+        install = detected
+        refreshRunningState()
     }
 
     var logText: String { entries.map { "\($0.time)  \($0.message)" }.joined(separator: "\n") }

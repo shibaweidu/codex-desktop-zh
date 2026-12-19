@@ -9,6 +9,8 @@ $verifier=Join-Path $testDirectory 'verify.ps1'
 $installer=Join-Path $testDirectory 'install.ps1'
 $fixtureTrust=[PSCustomObject]@{Status='Valid';Subject='CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B';NullCertificate=$false}
 $deployment=[PSCustomObject]@{Count=0;Version='26.1.8.0';Result='success'}
+$fixtureProcesses=@()
+function Get-Process {param($Name,$ErrorAction) return $fixtureProcesses}
 # Only the OS trust result is injected. The generated production verifier checks
 # real fixture bytes, hashes, ZIP manifests and the exact signer identity.
 function Get-AuthenticodeSignature {
@@ -43,6 +45,7 @@ function Expect-Rejection {
 function Get-AppxPackage {
     param($Name)
     if($Name -ne 'OpenAI.Codex'){throw 'Unexpected package query'}
+    if($deployment.Result -in @('missing','first')){return}
     [PSCustomObject]@{Version=[version]$deployment.Version;Status='Ok';PackageFamilyName='OpenAI.Codex_2p2nqsd0c76g0';PackageFullName="OpenAI.Codex_$($deployment.Version)_x64__2p2nqsd0c76g0"}
 }
 function Add-AppxPackage {
@@ -51,6 +54,7 @@ function Add-AppxPackage {
     if($ForceApplicationShutdown -or $args.Count){throw 'Unexpected deployment options'}
     if($ForceTargetApplicationShutdown.IsPresent -ne ($deployment.Result -eq 'confirmed')){throw 'Expected target-only shutdown exclusively on confirmed retry'}
     $deployment.Count++
+    if($deployment.Result -eq 'first'){$deployment.Result='success'}
     if($deployment.Result -eq 'busy'){throw 'Deployment failed with HRESULT: 0x80073D02, resources in use'}
     if($deployment.Result -in @('success','confirmed')){$deployment.Version='26.1.9.0'}
 }
@@ -114,6 +118,42 @@ try {
     $output=& $installer
     if($deployment.Count -ne 4 -or -not ($output -match 'MSIX_DEPLOY_REGISTERED')){throw 'Confirmed update was not registered'}
     Write-Host 'PASS confirmed_retry_closes_target_package_only'
+    $deployment.Version='26.1.8.0'
+    $deployment.Result='success'
+    $null=& $TestExecutable '--write-system-updater' $installer $package '26.1.9.0' 'x64'
+    if($LASTEXITCODE -ne 0){throw 'Cannot generate in-place system updater'}
+    $tokens=$null;$errors=$null
+    [System.Management.Automation.Language.Parser]::ParseFile($installer,[ref]$tokens,[ref]$errors) | Out-Null
+    if($errors.Count){throw 'System update script syntax error'}
+    $output=& $installer
+    if($deployment.Count -ne 5 -or -not ($output -match 'MSIX_DEPLOY_REGISTERED')){throw 'System in-place update not verified'}
+    Write-Host 'PASS system_update_deploys_without_force_and_checks_registration'
+    $deployment.Result='missing'
+    try {
+        & $installer | Out-Null
+        throw 'Expected missing system installation to stop update'
+    } catch {
+        if($_.Exception.Message -notlike '*System installation disappeared*'){throw}
+    }
+    if($deployment.Count -ne 5){throw 'Missing system installation caused deployment'}
+    Write-Host 'PASS system_removed_between_checks_does_not_reinstall'
+    $null=& $TestExecutable '--write-first-installer' $installer $package '26.1.9.0' 'x64'
+    if($LASTEXITCODE -ne 0){throw 'Cannot generate first system installer'}
+    $deployment.Result='first'
+    $output=& $installer
+    if($deployment.Count -ne 6 -or -not ($output -match 'MSIX_DEPLOY_REGISTERED')){throw 'First system installation not verified'}
+    Write-Host 'PASS first_system_install_registers_verified_msix'
+    try {& $installer | Out-Null;throw 'Expected race rejection'} catch {
+        if($_.Exception.Message -notlike '*System installation appeared*'){throw}
+    }
+    if($deployment.Count -ne 6){throw 'Concurrent install was overwritten'}
+    Write-Host 'PASS first_install_rechecks_absence_before_deployment'
+    $deployment.Result='first';$fixtureProcesses=@([PSCustomObject]@{Id=123})
+    try {& $installer | Out-Null;throw 'Expected running rejection'} catch {
+        if($_.Exception.Message -notlike '*Codex is running*'){throw}
+    }
+    if($deployment.Count -ne 6){throw 'First install ignored running app'}
+    Write-Host 'PASS first_install_does_not_install_over_running_portable'
 }finally{
     # Explicitly scoped disposable fixtures only; no real app is installed or closed.
     Remove-Item -LiteralPath $testDirectory -Recurse -Force

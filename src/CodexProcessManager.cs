@@ -253,22 +253,18 @@ namespace CodexZhLauncher
             pathUnavailable = false;
             try
             {
-                if (process.HasExited) return false;
-                var path = process.MainModule == null ? null : process.MainModule.FileName;
-                if (String.IsNullOrWhiteSpace(path))
+                CodexProbeResult probe;
+                using(var reader=new CodexProcessProbe(process.Id))probe=reader.Read();
+                if(probe.Exited)return false;
+                if (probe.Identity==null)
                 {
                     pathUnavailable = true;
                     return false;
                 }
-                if (!IsPathOwnedByInstall(install, path)) return false;
-                info = new CodexProcessInfo
-                {
-                    Id = process.Id,
-                    Name = process.ProcessName,
-                    ExecutablePath = Path.GetFullPath(path),
-                    StartTimeUtcTicks = process.StartTime.ToUniversalTime().Ticks,
-                    HasMainWindow = process.MainWindowHandle != IntPtr.Zero
-                };
+                if (!IsPathOwnedByInstall(install, probe.Identity.ExecutablePath)) return false;
+                info=probe.Identity;
+                // Window metadata is optional, not evidence that the process exited.
+                try {info.HasMainWindow=process.MainWindowHandle!=IntPtr.Zero;} catch {}
                 return true;
             }
             catch (InvalidOperationException)

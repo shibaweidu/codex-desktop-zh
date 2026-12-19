@@ -19,13 +19,41 @@ namespace CodexZhLauncher
 
         public static async Task<CodexInstall> DetectAsync()
         {
-            var custom = LoadPortableInstall();
-            if (custom != null) return custom;
+            return CodexInstallPolicy.Select(await FindInstallsAsync(), null, CodexProcessManager.Scan);
+        }
 
+        internal static async Task<List<CodexInstall>> FindInstallsAsync()
+        {
             var store = await DetectStorePackageAsync();
-            if (store != null) return store;
+            var managed = GetManagedPortableInstall();
+            var installs = new List<CodexInstall>();
+            foreach (var item in new[] { LoadPortableInstall(), store, managed }.Concat(CommonPortableInstalls()))
+            {
+                if (item == null) continue;
+                var canonical = CodexInstallPolicy.SameInstall(item, store) ? store :
+                    CodexInstallPolicy.SameInstall(item, managed) ? managed : item;
+                if (!installs.Any(x => CodexInstallPolicy.SameInstall(x, canonical))) installs.Add(canonical);
+            }
+            return installs;
+        }
 
-            return DetectCommonPortableInstall();
+        internal static async Task<CodexInstall> DetectUpdateTargetAsync(CodexInstall preferred)
+        {
+            return CodexInstallPolicy.SelectUpdateTarget(await FindInstallsAsync(), preferred, CodexProcessManager.Scan);
+        }
+
+        internal static async Task<string> GetLaunchConflictAsync(CodexInstall target)
+        {
+            return CodexInstallPolicy.LaunchConflict(target, await FindInstallsAsync(), CodexProcessManager.Scan);
+        }
+
+        internal static async Task<CodexInstall> DetectNewestForUpdateAsync()
+        {
+            var installs = new List<CodexInstall> { GetManagedPortableInstall(), await DetectStorePackageAsync(true) };
+            var custom = LoadPortableInstall();
+            if (custom != null) installs.Add(custom);
+            installs.AddRange(CommonPortableInstalls());
+            return CodexDownloads.NewestInstalled(installs);
         }
 
         public static CodexInstall UsePortableExecutable(string executablePath)
@@ -49,6 +77,15 @@ namespace CodexZhLauncher
             return BuildPortableInstall(fullPath, "手动选择");
         }
 
+        public static async Task<CodexInstall> LocateExecutableAsync(string executablePath)
+        {
+            // Resolve registered/managed identity before saving a manual path. Selecting
+            // a packaged executable must not change its activation or update channel.
+            var installs = await FindInstallsAsync();
+            var selected = UsePortableExecutable(executablePath);
+            return installs.FirstOrDefault(x => CodexInstallPolicy.SameInstall(x, selected)) ?? selected;
+        }
+
         public static void ClearPortableOverride()
         {
             if (File.Exists(PortablePathFile)) File.Delete(PortablePathFile);
@@ -57,6 +94,20 @@ namespace CodexZhLauncher
         public static int CountRunningCodexProcesses(CodexInstall install)
         {
             return CodexProcessManager.Scan(install).TotalPotentialCount;
+        }
+
+        public static CodexInstall GetManagedPortableInstall()
+        {
+            return GetManagedPortableInstall(CodexPortableManager.ManagedInstallDirectory);
+        }
+
+        internal static CodexInstall GetManagedPortableInstall(string installDirectory)
+        {
+            var managed = CodexPortableManager.GetInstalled(installDirectory);
+            if (managed == null) return null;
+            var install = BuildPortableInstall(managed.ExecutablePath, "工具管理的便携版", managed.Version);
+            install.IsManagedPortable = true;
+            return install;
         }
 
         public static async Task<CodexInstall> DetectStorePackageAsync(bool requireHealthy = false)
@@ -88,8 +139,8 @@ namespace CodexZhLauncher
             var executable = FindPackagedExecutable(installLocation);
             return new CodexInstall
             {
-                Kind = "Microsoft Store",
-                DisplayName = "Codex Desktop（Microsoft Store）",
+                Kind = "官方客户端",
+                DisplayName = "Codex Desktop（官方客户端）",
                 Version = GetString(values, "Version") ?? "-",
                 InstallLocation = installLocation,
                 ExecutablePath = executable,
@@ -113,32 +164,66 @@ namespace CodexZhLauncher
 
         private static CodexInstall DetectCommonPortableInstall()
         {
-            var candidates = new[]
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Codex", "Codex.exe"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Codex", "Codex.exe"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Codex", "Codex.exe")
-            };
-
-            foreach (var candidate in candidates)
-            {
-                if (File.Exists(candidate)) return BuildPortableInstall(candidate, "自动检测");
-            }
-            return null;
+            return CommonPortableInstalls().FirstOrDefault();
         }
 
-        private static CodexInstall BuildPortableInstall(string executablePath, string source)
+        internal static IEnumerable<CodexInstall> CommonPortableInstalls(IEnumerable<string> roots = null)
         {
-            var info = FileVersionInfo.GetVersionInfo(executablePath);
+            var locations = roots ?? new[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Codex"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Codex"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Codex")
+            };
+
+            foreach (var root in locations)
+            {
+                var candidate = FindPackagedExecutable(root);
+                if (candidate != null) yield return BuildPortableInstall(candidate, "自动检测");
+            }
+        }
+
+        private static CodexInstall BuildPortableInstall(string executablePath, string source, string packageVersion = null)
+        {
+            var version = packageVersion ?? PortableVersion(executablePath);
             return new CodexInstall
             {
                 Kind = "便携版",
-                DisplayName = "Codex Desktop（" + source + "）",
-                Version = String.IsNullOrWhiteSpace(info.FileVersion) ? "-" : info.FileVersion,
+                DisplayName = "Codex Desktop（便携版）",
+                Version = String.IsNullOrWhiteSpace(version) ? "-" : version,
                 InstallLocation = Path.GetDirectoryName(executablePath),
                 ExecutablePath = executablePath,
                 AppUserModelId = null
             };
+        }
+
+        private static string PortableVersion(string executablePath)
+        {
+            var directory = Path.GetDirectoryName(executablePath);
+            var root = String.Equals(Path.GetFileName(directory), "app", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetDirectoryName(directory) : directory;
+            var managed = CodexPortableManager.GetInstalled(root);
+            if (managed != null) return managed.Version;
+            var manifest = Path.Combine(root, "AppxManifest.xml");
+            if (File.Exists(manifest))
+            {
+                try
+                {
+                    var identity = XDocument.Load(manifest).Root.Elements().FirstOrDefault(x => x.Name.LocalName == "Identity");
+                    if (identity != null && (string)identity.Attribute("Name") == "OpenAI.Codex")
+                        return (string)identity.Attribute("Version");
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (System.Xml.XmlException) { }
+            }
+            // Some desktop executables only report a Chromium runtime version.
+            var file = FileVersionInfo.GetVersionInfo(executablePath);
+            Version version;
+            foreach (var value in new[] { file.ProductVersion, file.FileVersion })
+                if (Version.TryParse(value, out version) && version.Major >= 20 && version.Major < 100)
+                    return value;
+            return null;
         }
 
         private static string ReadApplicationId(string manifestPath)

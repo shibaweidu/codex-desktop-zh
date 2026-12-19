@@ -4,6 +4,18 @@ using System.Web.Script.Serialization;
 
 namespace CodexZhLauncher
 {
+    internal sealed class DownloadPageCheck
+    {
+        private bool started;
+
+        public bool TryStart(bool automatic, bool busy, bool pageVisible)
+        {
+            if (busy || !pageVisible || (automatic && started)) return false;
+            started = true;
+            return true;
+        }
+    }
+
     internal sealed class WorkspaceSettings
     {
         public string ToolTheme = "violet";

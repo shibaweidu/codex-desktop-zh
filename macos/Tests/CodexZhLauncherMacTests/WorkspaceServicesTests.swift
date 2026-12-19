@@ -23,6 +23,27 @@ final class WorkspaceServicesTests: XCTestCase {
         XCTAssertEqual(try MacDownloadPlan.parse(manifest(), architecture: "x64").url.lastPathComponent, "mac-intel")
         XCTAssertEqual(try MacDownloadPlan.parse(manifest(), architecture: "x64").archiveURL.path, "/latest/mac/intel/Codex-darwin-x64-26.1.2.zip")
     }
+    func testFirstInstallUsesDMGForBothArchitectures() throws {
+        for architecture in ["arm64", "x64"] {
+            let plan = try MacDownloadPlan.parse(manifest(), architecture: architecture)
+            let payload = try XCTUnwrap(plan.payload(for: nil))
+            XCTAssertEqual(payload.url, plan.url)
+            XCTAssertTrue(payload.name.hasSuffix(".dmg"))
+            XCTAssertEqual(payload.hash, String(repeating: "a", count: 64))
+        }
+    }
+    func testExistingVersionSkipsDownloadOrSelectsUpdateZIP() throws {
+        let plan = try MacDownloadPlan.parse(manifest(), architecture: "arm64")
+        func installed(_ version: String, build: String) -> CodexInstall {
+            let app = URL(fileURLWithPath: "/Applications/Codex.app")
+            return CodexInstall(kind: "test", displayName: "Codex", version: version, bundleURL: app,
+                executableURL: app.appendingPathComponent("Contents/MacOS/Codex"), bundleIdentifier: "com.openai.codex", buildVersion: build)
+        }
+        XCTAssertNil(try plan.payload(for: installed("26.1.2", build: "42")))
+        XCTAssertNil(try plan.payload(for: installed("27.0.0", build: "1")))
+        XCTAssertEqual(try plan.payload(for: installed("26.1.1", build: "41"))?.url, plan.archiveURL)
+        XCTAssertEqual(try plan.payload(for: installed("26.1.2", build: "41"))?.hash, String(repeating: "b", count: 64))
+    }
     func testVersionComparisonAndNoDowngrade() throws {
         XCTAssertFalse(try MacDownloadPlan.needsUpdate(installed: "26.1111.71025", latest: "26.1111.71025"))
         XCTAssertFalse(try MacDownloadPlan.needsUpdate(installed: "27.0.0", latest: "26.1111.71025"))

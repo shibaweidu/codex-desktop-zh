@@ -10,6 +10,7 @@ namespace CodexZhLauncher
         public string InstallLocation;
         public string ExecutablePath;
         public string AppUserModelId;
+        public bool IsManagedPortable;
 
         public bool IsStorePackage
         {

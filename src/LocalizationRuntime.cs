@@ -54,6 +54,9 @@ namespace CodexZhLauncher
             if (install == null || !install.IsValid)
                 throw new InvalidOperationException("未检测到可用的 Codex Desktop。 ");
 
+            var conflict = await CodexDiscovery.GetLaunchConflictAsync(install);
+            if (conflict != null) throw new InvalidOperationException(conflict);
+
             var running = CodexDiscovery.CountRunningCodexProcesses(install);
             if (running > 0)
                 throw new InvalidOperationException("Codex Desktop 仍在运行（检测到 " + running + " 个相关进程）。请从托盘完全退出后重试。");
@@ -72,13 +75,17 @@ namespace CodexZhLauncher
             ReportProgress(onProgress, "正在启动 Codex 进程。");
 
             report.ProcessId = AppActivation.Launch(install, arguments);
-            report.Started = true;
             report.SessionInstall = install;
-            report.SessionProcess = CodexProcessManager.Scan(install).Verified.Find(p => p.Id == (int)report.ProcessId);
-            AppLog.Write("launch.started pid=" + report.ProcessId);
+            AppLog.Write("launch.requested pid=" + report.ProcessId + " path=" + install.ExecutablePath);
+            report.SessionProcess = await AppActivation.ConfirmStartedAsync(install, report.ProcessId,
+                message=>ReportProgress(onProgress,message));
+            report.Started = true;
+            AppLog.Write("launch.started pid=" + report.ProcessId + " version=" + install.Version);
             ReportProgress(onProgress, "Codex 已启动，正在连接本地汉化接口。");
 
-            return await ApplyAndVerifyAsync(report, locale, onProgress);
+            var result = await ApplyAndVerifyAsync(report, locale, onProgress);
+            AppActivation.VerifySession(report.SessionProcess, CodexProcessManager.Scan(install));
+            return result;
         }
 
         private static async Task<LaunchReport> ApplyAndVerifyAsync(LaunchReport report, string locale, Action<string> onProgress, bool allowReload = true)
@@ -137,6 +144,7 @@ namespace CodexZhLauncher
                 ? "原生菜单已覆盖当前全部标签。"
                 : "菜单未通过完整验证，请查看日志中的具体原因。");
 
+            AppActivation.VerifySession(report.SessionProcess, CodexProcessManager.Scan(report.SessionInstall));
             if (report.Complete)
                 report.Message = locale == "zh-CN"
                     ? "汉化完成：中文界面和当前全部原生菜单已生效。"

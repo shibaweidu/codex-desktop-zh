@@ -1,8 +1,11 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace CodexZhLauncher
 {
@@ -36,6 +39,74 @@ namespace CodexZhLauncher
 
     internal static class AppActivation
     {
+        internal static void VerifySession(CodexProcessInfo expected, CodexProcessScan current)
+        {
+            if (expected == null || !current.Verified.Any(p => p.Id == expected.Id &&
+                p.StartTimeUtcTicks == expected.StartTimeUtcTicks &&
+                String.Equals(p.ExecutablePath, expected.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(expected!=null && current.UnverifiedCandidateIds.Contains(expected.Id)
+                    ? "暂时无法读取目标 Codex 的进程身份，未确认汉化状态。无需重新下载，请查看日志。"
+                    : "原 Codex 会话已结束或身份发生变化，未确认汉化状态。无需重新下载，请查看日志。");
+        }
+
+        internal static async Task<CodexProcessInfo> ConfirmStartedAsync(CodexInstall install, uint processId, Action<string> progress=null)
+        {
+            if(processId==0 || processId>Int32.MaxValue)throw new InvalidOperationException("Windows 未返回有效的 Codex 进程编号。");
+            using(var probe=new CodexProcessProbe((int)processId))
+            {
+                var clock=Stopwatch.StartNew();
+                return await ConfirmStartedAsync(install,(int)processId,probe.Read,()=>clock.ElapsedMilliseconds,
+                    milliseconds=>Task.Delay(milliseconds),message=>{
+                        AppLog.Write("launch.verify pid="+processId+" elapsed_ms="+clock.ElapsedMilliseconds+" "+message);
+                        if(progress!=null)progress(message);
+                    });
+            }
+        }
+
+        internal static async Task<CodexProcessInfo> ConfirmStartedAsync(CodexInstall install,int processId,
+            Func<CodexProbeResult> read,Func<long> elapsed,Func<int,Task> delay,Action<string> log)
+        {
+            const int timeout=8000,stability=750,interval=150;
+            if(install==null || String.IsNullOrWhiteSpace(install.ExecutablePath))
+                throw new InvalidOperationException("Codex 可执行路径无效，未确认启动。");
+            CodexProcessInfo session=null;
+            long stableSince=-1;
+            string lastState=null;
+            while(true)
+            {
+                var probe=read();var now=elapsed();
+                if(probe.Exited)
+                {
+                    if(log!=null)log("目标进程已退出。"+probe.Detail);
+                    throw new InvalidOperationException("Codex 启动进程已退出，未继续汉化。请查看日志；无需重新下载。");
+                }
+                if(probe.Identity!=null)
+                {
+                    var candidate=probe.Identity;
+                    if(candidate.Id!=processId || candidate.StartTimeUtcTicks<=0 ||
+                        !String.Equals(candidate.ExecutablePath,install.ExecutablePath,StringComparison.OrdinalIgnoreCase) ||
+                        (session!=null && session.StartTimeUtcTicks!=candidate.StartTimeUtcTicks))
+                    {
+                        if(log!=null)log("进程身份不符：PID、路径或启动时间发生变化，停止验证。");
+                        throw new InvalidOperationException("Codex 进程身份与本次启动不符，已停止汉化。不会连接其他实例。");
+                    }
+                    if(session==null)session=candidate;
+                    if(stableSince<0)stableSince=now;
+                    if(now-stableSince>=stability && now<=timeout)
+                    {
+                        if(log!=null)log("启动进程身份与持续运行状态已确认。");
+                        return session;
+                    }
+                }
+                else stableSince=-1;
+                var state=probe.Identity==null?"等待进程身份可读取："+probe.Detail:"已读取目标进程身份，正在确认稳定运行…";
+                if(state!=lastState){lastState=state;if(log!=null)log(state);}
+                if(now>=timeout)
+                    throw new InvalidOperationException("等待 8 秒仍无法稳定确认 Codex 进程身份。应用可能仍在运行，未继续汉化；无需重新下载，请查看日志。");
+                await delay((int)Math.Min(interval,timeout-now));
+            }
+        }
+
         public static uint Launch(CodexInstall install, string arguments)
         {
             if (install == null || !install.IsValid)
@@ -54,15 +125,33 @@ namespace CodexZhLauncher
                 return processId;
             }
 
-            var process = Process.Start(new ProcessStartInfo
+            var startInfo = new ProcessStartInfo
             {
                 FileName = install.ExecutablePath,
                 Arguments = arguments,
                 UseShellExecute = false,
                 WorkingDirectory = install.InstallLocation
-            });
+            };
+            ConfigurePortableEnvironment(startInfo, install.ExecutablePath);
+            var process = Process.Start(startInfo);
             if (process == null) throw new InvalidOperationException("Codex Desktop 启动失败。");
             return unchecked((uint)process.Id);
+        }
+
+        internal static void ConfigurePortableEnvironment(ProcessStartInfo startInfo, string executablePath)
+        {
+            var resources = Path.Combine(Path.GetDirectoryName(executablePath) ?? String.Empty, "resources");
+            var cliCandidates = new[]
+            {
+                Path.Combine(resources, "codex.exe"),
+                Path.Combine(resources, "bin", "codex.exe")
+            };
+            var cli = cliCandidates.FirstOrDefault(File.Exists);
+            if (String.IsNullOrWhiteSpace(cli)) return;
+
+            startInfo.EnvironmentVariables.Remove("CODEX_WINDOWS_REGISTERED_CORE");
+            if (String.IsNullOrWhiteSpace(startInfo.EnvironmentVariables["CODEX_CLI_PATH"]))
+                startInfo.EnvironmentVariables["CODEX_CLI_PATH"] = cli;
         }
 
         public static int ReserveLoopbackPort()

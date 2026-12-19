@@ -28,16 +28,18 @@ namespace CodexZhLauncher
         private TextBlock breadcrumb, footerStatus, installInfo, recentLog, downloadStatus, themeStatus, themePreview;
         private TextBox logSearch;
         private ComboBox logFilter, themeTarget, themeChoice;
+        private List<CodexInstall> knownInstalls = new List<CodexInstall>();
         private Slider fontSlider;
         private StackPanel workspaceActions, downloadOptions;
         private FrameworkElement launchOptions, themeOptions;
-        private Button cancelDownload, openDownload, updateCodexButton;
+        private Button cancelDownload, openDownload, updateCodexButton, storeUpdateButton;
         private CancellationTokenSource downloadCancellation;
         private string downloadedFile;
         private CodexDownloadPlan downloadedPlan;
+        private CodexInstall downloadedTarget;
         private bool codexInstallRequired;
         private bool closeAfterDownload;
-        private bool mirrorCheckStarted;
+        private readonly DownloadPageCheck downloadCheck = new DownloadPageCheck();
         private string activePage = "概览";
 
         private UIElement BuildWorkspace()
@@ -107,7 +109,6 @@ namespace CodexZhLauncher
             var options=new WrapPanel { Margin=new Thickness(0,12,0,0) };
             launchOptions=options;
             options.Children.Add(ActionButton("以英文启动", async delegate { await LaunchEnglishWorkspaceAsync(); }));
-            options.Children.Add(ActionButton("选择应用", async delegate { await SelectPortableAsync(); }));
             options.Children.Add(ActionButton("重新检测", async delegate { await DetectInstallAsync(); })); hero.Children.Add(options);
             options.Children.Add(ActionButton("修复并验证（不重启）", async delegate { await VerifyRunningChineseAsync(); }));
             page.Children.Add(Card(hero));
@@ -130,14 +131,17 @@ namespace CodexZhLauncher
         }
         private UIElement BuildDownloadsPage()
         {
-            var page=Page("Codex 更新","仅通过 Wangnov 社区镜像检查并安装更新。");
+            var page=Page("Codex 安装与更新","仅管理官方客户端（Microsoft Store / MSIX）。");
             downloadOptions=new StackPanel();
-            downloadStatus=Label("进入此页后自动检查本机版本与社区镜像。",15,true);downloadOptions.Children.Add(downloadStatus);
-            var detail=Label("自动识别 Windows 架构与已安装版本。安装前校验大小、SHA-256、有效签名及 Codex 发布者身份。",12,false,true);detail.Margin=new Thickness(0,6,0,14);downloadOptions.Children.Add(detail);
-            updateCodexButton=ActionButton("检查并更新 Codex",async delegate {await CheckAndUpdateCodexAsync(false);});updateCodexButton.MinWidth=230;downloadOptions.Children.Add(updateCodexButton);
+            downloadStatus=Label("自动比较官方客户端与镜像 MSIX 版本，相同或更新版本无需下载。",15,true);downloadOptions.Children.Add(downloadStatus);
+            var detail=Label("镜像提供官方签名 MSIX；安装可能需要授权。旧便携文件不会被删除。",12,false,true);detail.Margin=new Thickness(0,6,0,14);downloadOptions.Children.Add(detail);
+            updateCodexButton=ActionButton("重新检查更新",async delegate {await CheckAndUpdateCodexAsync(false);});updateCodexButton.MinWidth=230;downloadOptions.Children.Add(updateCodexButton);
+            openDownload=ActionButton("立即更新",async delegate {await InstallVerifiedCodexAsync(true);});openDownload.IsEnabled=false;openDownload.Visibility=Visibility.Collapsed;downloadOptions.Children.Add(openDownload);
+            storeUpdateButton=ActionButton("通过 Microsoft Store 安装 / 更新",delegate {OpenExternal("ms-windows-store://search/?query=OpenAI%20Codex");});
+            storeUpdateButton.Visibility=Visibility.Visible;downloadOptions.Children.Add(storeUpdateButton);
             page.Children.Add(Card(downloadOptions));
             var result=new StackPanel();cancelDownload=ActionButton("暂停下载",delegate {if(downloadCancellation!=null) downloadCancellation.Cancel();});cancelDownload.IsEnabled=false;result.Children.Add(cancelDownload);
-            openDownload=ActionButton("重试系统安装",async delegate {await InstallVerifiedCodexAsync();});openDownload.IsEnabled=false;result.Children.Add(openDownload);
+            result.Children.Add(ActionButton("创建桌面汉化快捷方式",CreateSystemDesktopShortcut));
             result.Children.Add(ActionButton("打开社区镜像项目",delegate {OpenExternal("https://github.com/Wangnov/codex-app-mirror");})); page.Children.Add(Card(result)); return page;
         }
         private async Task VerifyRunningChineseAsync()
@@ -195,151 +199,185 @@ namespace CodexZhLauncher
         }
         private async Task CheckAndUpdateCodexAsync(bool automatic)
         {
-            if(busy) return;
-            downloadedFile=null;downloadedPlan=null;codexInstallRequired=false;openDownload.IsEnabled=false;cancelDownload.IsEnabled=false;
+            if(!downloadCheck.TryStart(automatic, busy, IsLoaded && !closeAfterDownload && activePage=="下载 Codex")) return;
+            downloadedFile=null;downloadedPlan=null;downloadedTarget=null;codexInstallRequired=false;openDownload.IsEnabled=false;cancelDownload.IsEnabled=false;
+            openDownload.Visibility=Visibility.Collapsed;
+            SetInstallButtonLabel("立即更新");
+            storeUpdateButton.Visibility=Visibility.Visible;
             downloadCancellation=new CancellationTokenSource(); var token=downloadCancellation.Token;
-            var installWhenReady=false;
-            SetBusy(true,"正在检查 Codex 版本","仅使用社区镜像清单");updateCodexButton.IsEnabled=false;
+            var localStatus=String.Empty;
+            downloadStatus.Text="正在检测本机官方客户端…";
+            SetBusy(true,"正在检查 Codex 版本","正在识别当前安装渠道和版本");updateCodexButton.IsEnabled=false;
             try
             {
-                var localTask=CodexDiscovery.DetectStorePackageAsync();
                 var arch=CodexDownloads.NativeArchitecture;
-                var plan=await CodexDownloads.ResolveAsync("windows",arch,token);
-                var local=await localTask;
-                if(currentInstall!=null&&!currentInstall.IsStorePackage)
-                    throw new InvalidOperationException("当前选择的是便携版。社区镜像仅提供 Microsoft Store MSIX，不能覆盖便携版；已停止以免更新错目标。");
+                var local=await CodexDiscovery.DetectStorePackageAsync();
+                localStatus=local==null ? "未检测到 Codex 官方客户端\n" : "本机 "+local.DisplayName+" "+local.Version+"\n";
+                AppendLog(localStatus.TrimEnd(),TextSecondary);
+                token.ThrowIfCancellationRequested();
                 if(local==null)
                 {
-                    codexInstallRequired=true;
-                    downloadStatus.Text="已发现可用版本 "+plan.PackageVersion+"（"+arch+"）\n尚未检测到 Store 安装，可下载并安装。";
+                    updateCodexButton.Content="下载并安装";
+                    var legacy=(await CodexDiscovery.FindInstallsAsync()).Where(x=>!x.IsStorePackage).ToList();
+                    if(legacy.Count>0)
+                    {
+                        localStatus="检测到旧便携版；下载与更新现仅支持官方客户端。旧文件和数据不会删除。\n";
+                        if(automatic){downloadStatus.Text=localStatus+"如需改用官方客户端，请点击下载并安装。";return;}
+                        if(MessageBox.Show(this,"检测到旧便携版。是否下载官方客户端安装包？\n\n安装前仍需确认，旧便携文件和数据不会删除。","下载官方客户端",MessageBoxButton.OKCancel,MessageBoxImage.Information,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+                    }
+                    else if(automatic){downloadStatus.Text="尚未安装 Codex 官方客户端，请点击下载并安装。";return;}
                 }
-                else if(!CodexDownloads.NeedsUpdate(local.Version,plan.PackageVersion))
+                else updateCodexButton.Content="检查 / 更新 Codex";
+                downloadedTarget=local;
+                downloadStatus.Text=localStatus+"正在检查社区镜像…";
+                var check=await CodexDownloads.ResolveAsync("windows",arch,local==null?null:local.Version,token);
+                var versions=localStatus+"镜像 MSIX "+check.LatestVersion+"（"+arch+"，不代表商店推送状态）";
+                var plan=check.Download;
+                if(plan==null)
                 {
-                    downloadStatus.Text="已是最新版本\n本机 "+local.Version+" · 镜像 "+plan.PackageVersion+"（"+arch+"）";
-                    AppendLog("Codex 已是最新版本 "+local.Version+"；未下载、未修改。",Accent);return;
+                    updateCodexButton.Content="已是最新版本 · 重新检查";
+                    downloadStatus.Text=versions+(local.Version==check.LatestVersion?"\n与镜像版本一致，无需更新。":"\n本机版本不低于镜像版本，无需更新。");
+                    AppendLog(downloadStatus.Text,Accent);return;
                 }
-                else
-                {
-                    codexInstallRequired=true;
-                    downloadStatus.Text="发现新版本 "+plan.PackageVersion+"\n本机 "+local.Version+" → 社区镜像；正在下载…";
-                }
-                if(automatic){AppendLog(downloadStatus.Text,TextSecondary);}
+                codexInstallRequired=true;
+                versions+=local==null?" · 准备安装官方客户端":" · 准备官方客户端原位更新";
+                downloadStatus.Text=versions+"\n正在准备安装包…";
                 AppendLog("社区镜像下载计划："+plan.PackageVersion+" "+arch+" SHA-256="+plan.Sha256,TextSecondary);
-                var downloadProgress=new Progress<string>(message=>{if(IsLoaded && downloadCancellation!=null && !token.IsCancellationRequested) downloadStatus.Text=message;});
+                var downloadProgress=new Progress<string>(message=>{if(IsLoaded && downloadCancellation!=null && downloadCancellation.Token==token && !token.IsCancellationRequested) downloadStatus.Text=versions+"\n"+message;});
                 cancelDownload.IsEnabled=true;
-                var file=await CodexDownloads.DownloadAsync(plan,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads","Codex"),downloadProgress,token);
+                var file=await CodexDownloads.DownloadAsync(plan,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads","Codex"),downloadProgress,token,automatic);
                 cancelDownload.IsEnabled=false;
-                downloadStatus.Text="正在校验 Windows 签名和 Codex 发布者…";
-                var verification=await RunCodexDeploymentScriptAsync(CodexDownloads.BuildWindowsVerificationScript(plan,file));
-                if(verification.ExitCode!=0)throw new InvalidDataException("MSIX 校验失败，已拒绝安装：" + DeploymentDetails(verification));
                 token.ThrowIfCancellationRequested();
                 downloadedFile=file;
                 downloadedPlan=plan;
-                AppendLog(verification.Output.Trim(),TextSecondary);
-                downloadStatus.Text="大小、SHA-256、签名及发布者身份校验通过。\n"+(CodexDiscovery.CountRunningCodexProcesses(local??currentInstall)>0?"Codex 正在运行；请先退出，再点“重试系统安装”。":"准备请求系统安装授权…");
-                AppendLog("MSIX 身份锁定 OpenAI.Codex；部署前将重新校验文件，Windows AppX 部署服务继续验证包签名。",Accent);
-                openDownload.IsEnabled=true;
-                installWhenReady=CodexDiscovery.CountRunningCodexProcesses(local??currentInstall)==0;
+                AppendLog("已校验的安装包："+file,TextSecondary);
+                AppendLog("官方客户端安装包已就绪，将复查版本并通过 Windows 部署。",TextSecondary);
             }
-            catch(OperationCanceledException) {downloadStatus.Text=token.IsCancellationRequested ? "下载已暂停，重新检查可继续下载。" : "连接镜像超时，请重试。"; AppendLog(downloadStatus.Text,TextSecondary);}
-            catch(Exception ex) {downloadStatus.Text="更新失败："+ex.Message; AppendLog(downloadStatus.Text,Danger);}
+            catch(OperationCanceledException) {downloadStatus.Text=localStatus+(token.IsCancellationRequested ? "下载已暂停，重新检查可继续下载。" : "连接镜像超时，请重试。"); AppendLog(downloadStatus.Text,TextSecondary);}
+            catch(Exception ex) {downloadStatus.Text=localStatus+"更新失败："+ex.Message; AppendLog(downloadStatus.Text,Danger);}
             finally {cancelDownload.IsEnabled=false;downloadCancellation.Dispose();downloadCancellation=null;SetBusy(false,null,null);if(updateCodexButton!=null)updateCodexButton.IsEnabled=true;UpdatePresentation();if(closeAfterDownload)Close();}
-            if(installWhenReady && !closeAfterDownload)await InstallVerifiedCodexAsync();
+            if(downloadedPlan!=null && !closeAfterDownload)await InstallVerifiedCodexAsync();
         }
-        private async Task InstallVerifiedCodexAsync()
+        private async Task InstallVerifiedCodexAsync(bool allowConfirmedClose = false)
         {
-            if(busy||String.IsNullOrWhiteSpace(downloadedFile)||downloadedPlan==null||!File.Exists(downloadedFile))return;
-            SetBusy(true,"正在检查系统安装状态","保持 Codex 关闭");
+            if(busy || downloadedPlan==null || !File.Exists(downloadedFile))return;
+            var firstInstall=downloadedTarget==null;
+            SetBusy(true,firstInstall?"正在安装 Codex 官方客户端":"正在更新 Codex 官方客户端","复核版本、安装包和授权");
             openDownload.IsEnabled=false;
             try
             {
-                var installed=await CodexDiscovery.DetectStorePackageAsync();
-                if(!codexInstallRequired || !CodexDownloads.NeedsUpdate(installed==null?null:installed.Version,downloadedPlan.PackageVersion))
+                using(new FileStream(downloadedFile,FileMode.Open,FileAccess.Read,FileShare.Read))
                 {
-                    currentInstall=installed;
-                    codexInstallRequired=false;
-                    downloadStatus.Text="Windows 已注册相同或更新版本，本次无需安装。";
+                    var installed=await CodexDiscovery.DetectStorePackageAsync();
+                    if(firstInstall && installed!=null)
+                        throw new InvalidOperationException("检测到新出现的官方客户端，请重新检查更新。未重复安装。");
+                    if(!firstInstall && !CodexInstallPolicy.CanUpdateSystem(downloadedTarget,installed))
+                        throw new InvalidOperationException("系统安装已移除或身份已改变，请重新检查更新。");
+                    if(downloadedPlan.Architecture!=CodexDownloads.NativeArchitecture)
+                        throw new InvalidOperationException("安装包架构与本机不匹配。");
+                    if(installed!=null && !CodexDownloads.NeedsUpdate(installed.Version,downloadedPlan.PackageVersion))
+                    {
+                        downloadStatus.Text="已是镜像最新版本或更新版本，无需安装。";
+                        downloadedFile=null;downloadedPlan=null;downloadedTarget=null;codexInstallRequired=false;
+                        return;
+                    }
+                    var verification=await RunCodexDeploymentScriptAsync(CodexDownloads.BuildWindowsVerificationScript(downloadedPlan,downloadedFile));
+                    if(!verification.Success)throw new InvalidDataException("MSIX 校验失败，未进行安装。"+DeploymentDetails(verification));
+                    if(firstInstall && !allowConfirmedClose)
+                        throw new CodexInstallPendingException(null,downloadedPlan.PackageVersion,"请点击继续安装并确认 Windows 管理员授权。");
+                    if(firstInstall)
+                    {
+                        var legacy=(await CodexDiscovery.FindInstallsAsync()).Where(x=>!x.IsStorePackage).ToList();
+                        if(legacy.Count>0)
+                        {
+                            if(MessageBox.Show(this,"检测到旧便携版。继续将新增官方客户端，但不会迁移、删除便携文件或用户数据。\n\n以后下载和更新只管理官方客户端。是否继续？",
+                                "确认改用官方客户端",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
+                                throw new CodexInstallPendingException(null,downloadedPlan.PackageVersion,"已取消改用官方客户端，未安装或删除任何文件。");
+                            if(legacy.Any(x=>CodexDiscovery.CountRunningCodexProcesses(x)>0))
+                                throw new CodexInstallPendingException(null,downloadedPlan.PackageVersion,"请先自行退出旧便携版，再继续安装；不会自动关闭旧便携进程。");
+                        }
+                    }
+                    if(!firstInstall && allowConfirmedClose)
+                    {
+                        var proceed=await CodexInstallPolicy.ConfirmCloseForUpdateAsync(downloadedTarget,downloadedPlan.PackageVersion,
+                            ()=>CodexDiscovery.DetectStorePackageAsync(),CodexProcessManager.Scan,
+                            target=>MessageBox.Show(this,"更新官方客户端："+target.Version+"\n"+target.InstallLocation+
+                                "\n\n是否关闭此安装并立即更新？先正常退出，5 秒后强制关闭剩余目标进程。任务和未保存输入可能丢失。不会关闭另一份安装。",
+                                "确认关闭并立即更新",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes,
+                            async target=>{
+                                var report=await CodexProcessManager.ShutdownAsync(target,TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(8),
+                                    message=>{downloadStatus.Text=message;AppendLog(message,TextSecondary);});
+                                AppendLog("更新前关闭：正常退出 "+report.GracefulExited+"，强制终止 "+report.ForceTerminated+"，剩余 "+report.RemainingCount,report.Success?TextSecondary:Danger);
+                                foreach(var error in report.Errors)AppendLog(error,Danger);
+                                return report;
+                            },()=>Task.Delay(750));
+                        if(!proceed)throw new CodexInstallPendingException(installed,downloadedPlan.PackageVersion,"已取消关闭。");
+                        installed=await CodexDiscovery.DetectStorePackageAsync();
+                    }
+                    var ready=await CodexDownloads.UpdateSystemAsync(downloadedTarget,downloadedPlan,downloadedFile,
+                        ()=>CodexDiscovery.DetectStorePackageAsync(),
+                        target=>CodexDiscovery.CountRunningCodexProcesses(target)>0,
+                        async script=>{
+                            var needsAdmin=firstInstall || CodexServiceUpdate.RequiresServiceHandling(installed);
+                            ProcessResult deployment;
+                            if(needsAdmin)
+                            {
+                                if(!allowConfirmedClose)
+                                    throw new CodexInstallPendingException(installed,downloadedPlan.PackageVersion,"需要处理 Codex 后台服务，请点击立即更新并授权。");
+                                if(MessageBox.Show(this,firstInstall?
+                                    "将通过 Windows 安装已验证的官方客户端 MSIX，并请求管理员授权。不会创建便携副本。\n\n请使用当前 Windows 账户授权；若需要另一位管理员的凭据，请取消并改用 Microsoft Store。":
+                                    "将请求管理员授权，仅暂停经验证的 Codex 沙箱服务，更新后检查并恢复服务。\n\n请使用当前 Windows 账户授权。不会停止其他服务。",
+                                    firstInstall?"确认安装官方客户端":"授权更新官方客户端",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
+                                    throw new CodexInstallPendingException(installed,downloadedPlan.PackageVersion,"已取消授权，安装包保留。");
+                                AppendLog("正在申请系统安装授权。",Warning);
+                                deployment=await CodexServiceUpdate.RunAsync(downloadedPlan,downloadedFile,
+                                    new Progress<string>(message=>{downloadStatus.Text=message;AppendLog(message,TextSecondary);}),firstInstall);
+                                if(deployment.ExitCode==1223)throw new CodexInstallPendingException(installed,downloadedPlan.PackageVersion,deployment.Error);
+                            }
+                            else deployment=await RunCodexDeploymentScriptAsync(script);
+                            AppendLog(DeploymentDetails(deployment),deployment.Success?TextSecondary:Warning);
+                            return deployment;
+                        },firstInstall);
+                    currentInstall=ready;
+                    knownInstalls=await CodexDiscovery.FindInstallsAsync();
+                    lastLaunchReport=null;lastOperationError=null;shutdownFailureDetail=null;
+                    downloadStatus.Text="官方客户端已"+(firstInstall?"安装":"更新")+"至 "+ready.Version+"。请回到概览汉化启动。";
                     AppendLog(downloadStatus.Text,Accent);
-                    return;
+                    downloadedFile=null;downloadedPlan=null;downloadedTarget=null;codexInstallRequired=false;
                 }
-                if(downloadedPlan.Architecture!=CodexDownloads.NativeArchitecture)
-                    throw new InvalidOperationException("安装包架构与本机不匹配。");
-                if(CodexDiscovery.CountRunningCodexProcesses(installed??currentInstall)>0)
-                {
-                    downloadStatus.Text="请退出 Codex，再点“重试系统安装”。";
-                    return;
-                }
-                var confirmation=MessageBox.Show(this,"将通过 Windows 为当前账户安装社区镜像中的 Codex "+downloadedPlan.PackageVersion+"。请确认已保存工作并退出 Codex。是否继续？",
-                    "确认安装 Codex 更新",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
-                if(confirmation!=MessageBoxResult.Yes){downloadStatus.Text="下载包已保留，可稍后安装。";return;}
-                if(CodexDiscovery.CountRunningCodexProcesses(installed??currentInstall)>0)
-                {
-                    downloadStatus.Text="检测到 Codex 又启动了，请退出后重试安装。";
-                    return;
-                }
-
-                downloadStatus.Text="Windows 正在复核安装包并部署。系统繁忙时，这一步可能需要几分钟。";
-                AppendLog("开始通过 Windows AppX 为当前账户部署 Codex " + downloadedPlan.PackageVersion,TextSecondary);
-                var result=await CodexDownloads.DeployWindowsAsync(DeployVerifiedPackageAsync,ConfirmTargetShutdown,
-                    ()=>CodexDiscovery.CountRunningCodexProcesses(installed??currentInstall)>0);
-                if(result==null)
-                {
-                    downloadStatus.Text="已取消关闭后台组件，安装包已保留，可稍后重试系统安装。";
-                    AppendLog(downloadStatus.Text,TextSecondary);
-                    return;
-                }
-                var details=DeploymentDetails(result);
-                downloadStatus.Text="正在确认当前账户的 Codex 注册版本…";
-                CodexInstall registered=null;
-                for(var attempt=0;attempt<6;attempt++)
-                {
-                    if(attempt>0)await Task.Delay(2000);
-                    registered=await CodexDiscovery.DetectStorePackageAsync(requireHealthy:true);
-                    if(registered!=null && !CodexDownloads.NeedsUpdate(registered.Version,downloadedPlan.PackageVersion))break;
-                    if(result.ExitCode!=0 && result.Output.IndexOf("MSIX_DEPLOY_START",StringComparison.Ordinal)<0)break;
-                }
-                if(registered==null||CodexDownloads.NeedsUpdate(registered.Version,downloadedPlan.PackageVersion))
-                {
-                    if(CodexDownloads.IsPackageInUse(result))
-                        throw new InvalidOperationException("重试后仍有资源被占用（0x80073D02）。安装包已保留，请保存工作并重启电脑，在打开 Codex 前重试。");
-                    throw new InvalidOperationException(details+"。当前账户尚未注册目标版本，安装包已保留。");
-                }
-                currentInstall=registered;
-                downloadStatus.Text="Codex 已更新到 "+currentInstall.Version+"。";
-                AppendLog(downloadStatus.Text,Accent);
-                try{File.Delete(downloadedFile);}catch(IOException cleanup){AppendLog("安装包清理失败："+cleanup.Message,Warning);}catch(UnauthorizedAccessException cleanup){AppendLog("安装包清理失败："+cleanup.Message,Warning);}
-                downloadedFile=null;downloadedPlan=null;codexInstallRequired=false;
-                RefreshWorkspaceStatus("Codex 已更新");
             }
-            catch(Exception ex){downloadStatus.Text="系统安装失败："+ex.Message;AppendLog(downloadStatus.Text,Danger);}
+            catch(CodexInstallPendingException ex){downloadStatus.Text=ex.Message;AppendLog(ex.Message,Warning);}
+            catch(Exception ex){downloadStatus.Text="官方客户端"+(firstInstall?"安装":"更新")+"未完成："+ex.Message;AppendLog(downloadStatus.Text,Danger);}
             finally
             {
-                openDownload.IsEnabled=codexInstallRequired && downloadedPlan!=null && File.Exists(downloadedFile);
+                var prepared=codexInstallRequired && downloadedPlan!=null && File.Exists(downloadedFile);
+                SetInstallButtonLabel(firstInstall?"继续安装":"立即更新");
+                openDownload.Visibility=prepared?Visibility.Visible:Visibility.Collapsed;
+                openDownload.IsEnabled=prepared;
+                storeUpdateButton.Visibility=Visibility.Visible;
                 SetBusy(false,null,null);
                 UpdatePresentation();
             }
         }
-        private bool ConfirmTargetShutdown()
+
+        private void SetInstallButtonLabel(string label)
         {
-            downloadStatus.Text="Windows 报告 Codex 仍被占用（0x80073D02）。";
-            return MessageBox.Show(this,
-                downloadStatus.Text+"\n退出浏览器后，Codex 的浏览器扩展宿主等后台组件仍可能在运行。\n\n"+
-                "是否让 Windows 强制关闭 Codex 安装包关联的进程，并用已下载的安装包重试一次？\n"+
-                "进行中的任务可能中断，未保存的内容可能丢失。请选择“否”以保留安装包并稍后重试。",
-                "关闭 Codex 后台组件并更新？",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+            openDownload.Content=label;
+            AutomationProperties.SetName(openDownload,label);
         }
-        private async Task<ProcessResult> DeployVerifiedPackageAsync(bool forceTargetShutdown)
+
+        private async void CreateSystemDesktopShortcut()
         {
-            if(forceTargetShutdown)
+            try
             {
-                downloadStatus.Text="正在复核安装包，并请求 Windows 关闭 Codex 后台组件后重试…";
-                AppendLog("用户已确认：仅对 OpenAI.Codex 使用 ForceTargetApplicationShutdown，重试一次。",Warning);
+                var install=await CodexDiscovery.DetectStorePackageAsync(true);
+                var target=System.Reflection.Assembly.GetEntryAssembly().Location;
+                var desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                var shortcut=CodexPortableShortcut.CreateSystem(target,Path.Combine(desktop,"Codex 汉化增强工具.lnk"),()=>install);
+                downloadStatus.Text="桌面汉化快捷方式已创建，将启动官方客户端。请勿移动本工具 EXE。";
+                AppendLog("已创建桌面快捷方式 "+shortcut,Accent);
             }
-            ProcessResult result;
-            using(new FileStream(downloadedFile,FileMode.Open,FileAccess.Read,FileShare.Read))
-                result=await RunCodexDeploymentScriptAsync(CodexDownloads.BuildWindowsInstallScript(downloadedPlan,downloadedFile,forceTargetShutdown));
-            AppendLog(DeploymentDetails(result),result.Success?TextSecondary:Warning);
-            return result;
+            catch(Exception ex){downloadStatus.Text="创建快捷方式失败："+ex.Message;AppendLog(downloadStatus.Text,Warning);}
         }
         private static Task<ProcessResult> RunCodexDeploymentScriptAsync(string script)
         {
@@ -407,7 +445,17 @@ namespace CodexZhLauncher
             finally{SetBusy(false,null,null);UpdatePresentation();}
         }
         private void ShowPage(string name)
-        {activePage=name;pageHost.Content=pages[name];breadcrumb.Text="工作台 / "+name;foreach(var item in navigation){item.Value.Background=item.Key==name?Brush("#3C354E"):Brush("#292A32");item.Value.Foreground=item.Key==name?(Brush)Resources["WorkspaceAccent"]:TextSecondary;}if(name=="下载 Codex"&&!mirrorCheckStarted&&IsLoaded){mirrorCheckStarted=true;StartCodexMirrorCheck();}}
+        {
+            activePage=name;
+            pageHost.Content=pages[name];
+            breadcrumb.Text="工作台 / "+name;
+            foreach(var item in navigation)
+            {
+                item.Value.Background=item.Key==name?Brush("#3C354E"):Brush("#292A32");
+                item.Value.Foreground=item.Key==name?(Brush)Resources["WorkspaceAccent"]:TextSecondary;
+            }
+            if(name=="下载 Codex") StartCodexMirrorCheck();
+        }
         private async void StartCodexMirrorCheck(){await CheckAndUpdateCodexAsync(true);}
         private void ApplyToolAccent()
         {
@@ -428,7 +476,7 @@ namespace CodexZhLauncher
             primaryButton.Template=CreatePrimaryButtonTemplate(new SolidColorBrush(Color.FromRgb((byte)(c.R+(255-c.R)*.2),(byte)(c.G+(255-c.G)*.2),(byte)(c.B+(255-c.B)*.2))),new SolidColorBrush(Color.FromRgb((byte)(c.R*.85),(byte)(c.G*.85),(byte)(c.B*.85))));
         }
         private void RefreshWorkspaceStatus(string title)
-        {if(footerStatus!=null)footerStatus.Text=title+" · "+(busy?"处理中":"本地运行");if(installInfo!=null)installInfo.Text=currentInstall==null?"尚未发现客户端，可选择应用或前往下载。":currentInstall.DisplayName+" / "+currentInstall.Kind+" / "+currentInstall.Version;}
+        {if(footerStatus!=null)footerStatus.Text=title+" · "+(busy?"处理中":"本地运行");if(installInfo!=null){installInfo.Text=currentInstall==null?"尚未发现客户端，可手动定位 Codex 或前往下载。":currentInstall.DisplayName+" · "+currentInstall.Version;installInfo.ToolTip=currentInstall==null?null:currentInstall.ExecutablePath;}}
         private void RecordWorkspaceLog(string message,Brush color)
         {
             AppLog.Write("ui "+message);

@@ -46,7 +46,7 @@ enum Program {
             let processService = DarwinProcessService()
             let install = discovery.detect()
             if command == "--diagnostics" {
-                print("Codex Localization Enhancer 0.8.3")
+                print("Codex Localization Enhancer \(await LauncherModel.version)")
                 print("os=\(ProcessInfo.processInfo.operatingSystemVersionString)")
                 #if arch(arm64)
                 print("architecture=arm64")

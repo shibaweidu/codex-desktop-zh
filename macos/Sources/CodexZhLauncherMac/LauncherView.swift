@@ -81,7 +81,7 @@ struct LauncherView: View {
         .onChange(of: page) { value in
             if value == .downloads && !hasAutoCheckedCodexUpdate {
                 hasAutoCheckedCodexUpdate = true
-                model.checkCodexUpdate(architecture: architecture)
+                model.checkCodexUpdate(architecture: architecture, automatic: true)
             }
         }
         .alert("关闭并汉化重启？", isPresented: $model.showsRestartConfirmation) {
@@ -100,13 +100,15 @@ struct LauncherView: View {
             Button("取消", role: .cancel) {}
             Button("打开下载页") { model.openAvailableUpdate() }
         } message: { Text(model.updateFailureMessage) }
-        .alert("安装 Codex 更新？", isPresented: $model.showsCodexUpdateConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("安装并重启", role: .destructive) { model.installCodexUpdate() }
+        .alert(model.downloads.isFirstInstall ? "安装 Codex 官方客户端？" : "安装 Codex 更新？", isPresented: $model.showsCodexUpdateConfirmation) {
+            Button("取消", role: .cancel) { model.cancelCodexInstall() }
+            Button(model.downloads.isFirstInstall ? "安装 Codex" : "安装并重启") { model.installCodexUpdate() }
         } message: {
-            Text("将用社区镜像中已校验的版本覆盖 \(model.install?.bundleURL.lastPathComponent ?? "Codex.app")。先退出 Codex并保存工作；如果应用位于系统 Applications，macOS 会请求管理员授权后再写入。不会强制关闭 Codex，也不会修改 Gatekeeper 设置。")
+            Text(model.downloads.isFirstInstall
+                ? "将验证社区镜像中的官方客户端，并安装到 ~/Applications/Codex.app（仅当前用户）。无需管理员权限，不覆盖已有应用，不关闭 Gatekeeper。安装后请回到概览汉化启动。"
+                : "将用社区镜像中已校验的版本覆盖 \(model.install?.bundleURL.lastPathComponent ?? "Codex.app")。先退出 Codex并保存工作；如果应用位于系统 Applications，macOS 会请求管理员授权后再写入。不会强制关闭 Codex，也不会修改 Gatekeeper 设置。")
         }
-        .alert("Codex 更新未完成", isPresented: $model.showsCodexUpdateFailure) {
+        .alert("Codex 安装或更新未完成", isPresented: $model.showsCodexUpdateFailure) {
             Button("知道了", role: .cancel) {}
         } message: { Text(model.codexUpdateFailureMessage) }
         .sheet(isPresented: $model.showsAbout) { AboutView(model: model) }
@@ -186,7 +188,7 @@ struct LauncherView: View {
 
     private var downloads: some View {
         Group {
-            heading("Codex 更新", "只使用 Wangnov 社区镜像；自动识别本机版本与芯片。")
+            heading("Codex 下载与更新", "社区镜像分发官方客户端；自动识别本机版本与芯片。")
             materialCard {
                 Text(model.installDetail).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
                 Text("已自动识别芯片：\(architecture == "arm64" ? "Apple Silicon" : "Intel")").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -195,19 +197,22 @@ struct LauncherView: View {
                     Label("Codex 正在运行。先保存工作并退出，之后即可安装更新。", systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 12)).foregroundStyle(color("#c4b5fd"))
                 }
-                Button(model.downloads.file == nil ? "检查并下载更新" : "安装并重启 Codex") {
+                if model.install == nil {
+                    Text("首次安装：~/Applications/Codex.app · 无需管理员权限").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Button(model.downloads.file == nil ? (model.install == nil ? "下载并安装" : "检查并下载更新") : (model.downloads.isFirstInstall ? "安装 Codex" : "安装并重启 Codex")) {
                     if model.downloads.file == nil { model.checkCodexUpdate(architecture: architecture) }
                     else { model.requestCodexUpdateInstall() }
-                }.controlSize(.large).disabled(model.working || model.install == nil || (model.downloads.file != nil && model.runningCount > 0))
+                }.controlSize(.large).disabled(model.working || (model.downloads.file != nil && model.runningCount > 0))
             }.disabled(model.working)
             materialCard {
                 if model.downloads.busy {
                     ProgressView().progressViewStyle(.linear)
                     Button("取消下载") { model.downloads.cancel() }
                 }
-                Text("安装前校验镜像清单、ZIP SHA-256、Apple 签名、Team ID 与芯片架构。系统 Applications 可能要求管理员授权；不关闭 Gatekeeper。")
+                Text("安装前校验镜像清单、DMG / ZIP SHA-256、Apple 签名、Team ID 与芯片架构。首次安装使用用户应用目录；更新系统 Applications 可能要求管理员授权，不关闭 Gatekeeper。")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
-                Button("重新检测版本") { model.checkCodexUpdate(architecture: architecture) }.disabled(model.working || model.install == nil)
+                Button("重新检测版本") { model.checkCodexUpdate(architecture: architecture) }.disabled(model.working)
                 Link("社区镜像项目", destination: URL(string: "https://github.com/Wangnov/codex-app-mirror")!)
             }
         }

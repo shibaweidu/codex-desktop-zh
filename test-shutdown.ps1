@@ -27,6 +27,7 @@ if ($LASTEXITCODE -ne 0) { throw "Fixture compilation failed: $LASTEXITCODE" }
     (Join-Path $projectRoot 'src\Models.cs') `
     (Join-Path $projectRoot 'src\AppLog.cs') `
     (Join-Path $projectRoot 'src\CodexProcessManager.cs') `
+    (Join-Path $projectRoot 'src\CodexProcessProbe.cs') `
     (Join-Path $projectRoot 'tests\ShutdownTests.cs')
 if ($LASTEXITCODE -ne 0) { throw "Shutdown test compilation failed: $LASTEXITCODE" }
 

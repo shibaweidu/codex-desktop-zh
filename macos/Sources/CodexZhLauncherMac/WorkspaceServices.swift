@@ -133,13 +133,16 @@ final class MacCodexDownloads: ObservableObject {
     @Published private(set) var status = "尚未开始下载"
     @Published private(set) var file: URL?
     @Published private(set) var plan: MacDownloadPlan?
+    @Published private(set) var request: MacInstallRequest?
+    var isFirstInstall: Bool { request?.isFirstInstall == true }
     private var task: Task<Void, Never>?
     var onEvent: ((String) -> Void)?
     private func record(_ message: String) { AppLogger.shared.write(message); onEvent?(message) }
 
-    func start(install: CodexInstall, architecture: String) {
+    func start(install: CodexInstall?, architecture: String) {
         guard !busy else { return }
         busy = true; file = nil; plan = nil; status = "正在读取社区镜像版本清单…"
+        request = MacInstallRequest(install: install)
         record(status)
         task = Task {
             var temporary: URL?
@@ -162,16 +165,29 @@ final class MacCodexDownloads: ObservableObject {
                 }
                 let plan = try MacDownloadPlan.parse(data, architecture: architecture)
                 try Task.checkCancellation()
-                guard install.bundleIdentifier == plan.bundleIdentifier else { throw WorkspaceServiceError.invalid("检测到的应用不是社区镜像支持的 Codex Bundle。") }
-                guard try MacDownloadPlan.needsUpdate(installed: install.version, installedBuild: install.buildVersion,
-                                                       latest: plan.version, latestBuild: plan.packageVersion) else {
-                    status = "已是最新版本 · 本机 \(install.version) (\(install.buildVersion ?? "构建号未知")) · 镜像 \(plan.version) (\(plan.packageVersion))"
+                guard let payload = try plan.payload(for: install) else {
+                    status = "已是最新版本 · 本机 \(install?.version ?? "未知") (\(install?.buildVersion ?? "构建号未知")) · 镜像 \(plan.version) (\(plan.packageVersion))"
                     record(status); return
                 }
                 self.plan = plan
-                status = "发现更新 \(plan.version) (构建 \(plan.packageVersion))，正在通过社区镜像下载（约 \(plan.archiveLength / 1024 / 1024) MB）…"
-                record("codex.update.begin current=\(install.version)/\(install.buildVersion ?? "unknown") target=\(plan.version)/\(plan.packageVersion) arch=\(architecture) sha256=\(plan.archiveSHA256)")
-                var archiveRequest = URLRequest(url: plan.archiveURL, timeoutInterval: 120)
+                let first = install == nil
+                let length = payload.length
+                let hash = payload.hash
+                let address = payload.url
+                let name = payload.name
+                let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appendingPathComponent("Codex", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let saved = folder.appendingPathComponent("\(hash)-\(name)")
+                if let cached = try? await Task.detached(priority: .utility, operation: { try Self.checksum(saved, expectedLength: length) }).value,
+                   cached == hash {
+                    try Task.checkCancellation()
+                    file = saved
+                    status = first ? "已复用验证通过的 DMG，点击安装 Codex 确认。" : "已复用验证通过的更新包，点击安装并重启 Codex。"
+                    record(status); return
+                }
+                status = "正在下载 Codex \(plan.version)（约 \(length / 1024 / 1024) MB）…"
+                record("codex.download.begin current=\(install?.version ?? "not-installed") target=\(plan.version)/\(plan.packageVersion) arch=\(architecture) sha256=\(hash)")
+                var archiveRequest = URLRequest(url: address, timeoutInterval: 120)
                 archiveRequest.setValue("CodexZhLauncher/\(LauncherModel.version)", forHTTPHeaderField: "User-Agent")
                 let (downloaded, result) = try await URLSession.shared.download(for: archiveRequest)
                 temporary = downloaded
@@ -179,18 +195,15 @@ final class MacCodexDownloads: ObservableObject {
                       ["codexapp.agentsmirror.com", "codexapp-r2.agentsmirror.com", "codexapp-s3.agentsmirror.com"].contains(http.url?.host ?? "") else {
                     throw WorkspaceServiceError.invalid("更新包下载失败或重定向到了未许可的来源。")
                 }
-                status = "下载完成，正在校验 ZIP 大小和 SHA-256…"
+                status = "下载完成，正在校验安装包大小和 SHA-256…"
                 record(status)
-                let checksum = try await Task.detached(priority: .utility) { try Self.checksum(downloaded, expectedLength: plan.archiveLength) }.value
+                let checksum = try await Task.detached(priority: .utility) { try Self.checksum(downloaded, expectedLength: length) }.value
                 try Task.checkCancellation()
-                guard checksum == plan.archiveSHA256 else { throw WorkspaceServiceError.invalid("ZIP SHA-256 不匹配，已拒绝更新。") }
-                let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appendingPathComponent("Codex", isDirectory: true)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let saved = folder.appendingPathComponent(plan.archiveName)
+                guard checksum == hash else { throw WorkspaceServiceError.invalid("安装包 SHA-256 不匹配，已拒绝安装。") }
                 try? FileManager.default.removeItem(at: saved)
                 try FileManager.default.moveItem(at: downloaded, to: saved)
                 temporary = nil; file = saved
-                status = "SHA-256 校验通过。点击“安装并重启 Codex”确认后开始更新。"
+                status = first ? "DMG 校验通过。点击“安装 Codex”确认安装到用户应用程序目录。" : "SHA-256 校验通过。点击“安装并重启 Codex”确认后开始更新。"
                 record("codex.update.verified version=\(plan.version) path=\(saved.path)")
             } catch {
                 status = Task.isCancelled ? "下载已取消，未验证文件已清理。" : "下载失败：\(error.localizedDescription)"
@@ -199,6 +212,8 @@ final class MacCodexDownloads: ObservableObject {
         }
     }
     func installUpdate(install: CodexInstall, launcherBundle: URL) async throws {
+        guard let request, !request.isFirstInstall else { throw WorkspaceServiceError.invalid("请重新检测更新目标。") }
+        try request.validate(current: install)
         guard !busy, let file, let plan, FileManager.default.fileExists(atPath: file.path) else {
             throw WorkspaceServiceError.invalid("没有可安装的已校验更新包。请重新检查并下载。")
         }
@@ -215,6 +230,17 @@ final class MacCodexDownloads: ObservableObject {
             try CodexAppUpdateInstaller.prepareAndLaunch(archive: archive, targetBundle: install.bundleURL, launcherBundle: launcherBundle, plan: plan)
         }.value
     }
+    func installFirst() async throws -> CodexInstall {
+        guard !busy, let file, let plan, let request, request.isFirstInstall else {
+            throw WorkspaceServiceError.invalid("没有可用的首次安装包，请先下载。")
+        }
+        try request.validate(current: CodexDiscovery().detect(bundleIdentifier: "com.openai.codex"))
+        let installed = try await Task.detached(priority: .utility) {
+            try MacFirstInstall.install(image: file, plan: plan, hasExisting: { CodexDiscovery().detect(bundleIdentifier: "com.openai.codex") != nil })
+        }.value
+        return installed
+    }
+    func clearPrepared() { file = nil; plan = nil; request = nil }
     func cancel() { task?.cancel() }
     func report(_ message: String) { status = message; record(message) }
     nonisolated static func checksum(_ file: URL, expectedLength: Int64) throws -> String {

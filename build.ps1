@@ -40,6 +40,7 @@ $references = @(
     (Join-Path $frameworkRoot 'System.Web.Extensions.dll'),
     (Join-Path $frameworkRoot 'System.Xml.dll'),
     (Join-Path $frameworkRoot 'System.Xml.Linq.dll'),
+    (Join-Path $frameworkRoot 'System.IO.Compression.dll'),
     (Join-Path $frameworkRoot 'System.Xaml.dll'),
     (Join-Path $frameworkRoot 'System.Windows.Forms.dll')
 )
@@ -51,6 +52,7 @@ foreach ($reference in $references) {
 }
 
 $sharedResources = @(
+    @{ Path = (Join-Path $sharedDir 'windows-service-update.ps1'); Name = 'CodexZhLauncher.Shared.windows-service-update.ps1' },
     @{ Path = (Join-Path $sharedDir 'app-services-script.js'); Name = 'CodexZhLauncher.Shared.app-services-script.js' },
     @{ Path = (Join-Path $sharedDir 'locale-verification.js'); Name = 'CodexZhLauncher.Shared.locale-verification.js' },
     @{ Path = (Join-Path $sharedDir 'theme-script.js'); Name = 'CodexZhLauncher.Shared.theme-script.js' },

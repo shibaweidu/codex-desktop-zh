@@ -11,6 +11,15 @@ using System.Web.Script.Serialization;
 
 namespace CodexZhLauncher
 {
+    internal sealed class CodexInstallPendingException : InvalidOperationException
+    {
+        public CodexInstallPendingException(CodexInstall current, string targetVersion, string reason)
+            : base((current == null ? "本机尚未安装 Codex 官方客户端" : "本机 " + current.DisplayName + " " + current.Version) +
+                "\n镜像 MSIX " + targetVersion +
+                "\n新版安装包已准备好，等待安装。\n" + reason +
+                "\n点击“继续安装”或“立即更新”并按提示确认。安装包已保留，无需重新下载。") { }
+    }
+
     internal sealed class CodexDownloadPlan
     {
         public string Platform, Architecture, Version, PackageVersion, PackageFamilyName, Sha256, FileName;
@@ -18,11 +27,17 @@ namespace CodexZhLauncher
         public long Length;
     }
 
+    internal sealed class CodexUpdateCheck
+    {
+        public string LatestVersion;
+        public CodexDownloadPlan Download;
+    }
+
     internal static class CodexDownloads
     {
         internal const string WindowsPublisher = "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B";
         public const string ManifestUrl = "https://codexapp.agentsmirror.com/latest/manifest";
-        public static async Task<CodexDownloadPlan> ResolveAsync(string platform, string architecture, CancellationToken token)
+        public static async Task<CodexUpdateCheck> ResolveAsync(string platform, string architecture, string installedVersion, CancellationToken token)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }))
@@ -42,12 +57,17 @@ namespace CodexZhLauncher
                             output.Write(buffer, 0, count);
                         }
                         timeout.Token.ThrowIfCancellationRequested();
-                        return Parse(System.Text.Encoding.UTF8.GetString(output.ToArray()), platform, architecture);
+                        return CheckUpdate(System.Text.Encoding.UTF8.GetString(output.ToArray()), platform, architecture, installedVersion);
                     }
                 }
             }
         }
         public static CodexDownloadPlan Parse(string json, string platform, string architecture)
+        {
+            return CheckUpdate(json, platform, architecture, null).Download;
+        }
+
+        internal static CodexUpdateCheck CheckUpdate(string json, string platform, string architecture, string installedVersion)
         {
             if ((platform != "windows" && platform != "macos") || (architecture != "x64" && architecture != "arm64"))
                 throw new ArgumentException("不支持的平台或架构。");
@@ -55,12 +75,15 @@ namespace CodexZhLauncher
             var sources = Object(root, "sources");
             var os = Object(sources, platform);
             var entry = Object(platform == "windows" ? Object(os, "architectures") : os, architecture);
+            var latest = Text(entry, platform == "windows" ? "version" : "bundleVersion");
+            var check = new CodexUpdateCheck { LatestVersion = latest };
+            if (platform == "windows" && !NeedsUpdate(installedVersion, latest)) return check;
             object available;
             if (!entry.TryGetValue("downloadable", out available) || !(available is bool) || !(bool)available)
                 throw new InvalidOperationException("该平台/架构当前没有可下载的安装包。");
             var plan = new CodexDownloadPlan { Platform=platform, Architecture=architecture };
             plan.Version = Text(entry, platform == "windows" ? "appVersion" : "bundleShortVersion");
-            plan.PackageVersion = Text(entry, platform == "windows" ? "version" : "bundleVersion");
+            plan.PackageVersion = latest;
             plan.Length = Convert.ToInt64(entry["contentLength"]);
             if (platform == "windows")
             {
@@ -68,13 +91,31 @@ namespace CodexZhLauncher
                 plan.PackageFamilyName = Text(catalog,"packageFamilyName");
                 if(!String.Equals(plan.PackageFamilyName,"OpenAI.Codex_2p2nqsd0c76g0",StringComparison.Ordinal))
                     throw new InvalidDataException("社区镜像 MSIX 包身份不属于 Codex Store 应用。");
-                Version packageVersion;
-                if(!TryNumericVersion(plan.PackageVersion,out packageVersion))throw new InvalidDataException("社区镜像 Windows 包版本无效。");
+                var fullName = Text(catalog, "packageFullName");
+                var expectedName = "OpenAI.Codex_" + plan.PackageVersion + "_" + architecture + "__2p2nqsd0c76g0";
+                var moniker = Text(entry, "packageMoniker");
+                if (entry.ContainsKey("packageMoniker") && !String.Equals(moniker, expectedName, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("镜像安装包名称与目标版本或架构不符，已停止下载。");
                 if (!String.Equals(Text(catalog, "hashAlgorithm"), "SHA256", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("安装包缺少 SHA-256 校验信息。");
                 var hash = Convert.FromBase64String(Text(catalog, "hash"));
                 if (hash.Length != 32) throw new InvalidDataException("SHA-256 长度不正确。");
-                plan.Sha256 = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                var catalogHash = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                var exactHash = WindowsChecksum(root, expectedName);
+                if (catalog.ContainsKey("packageFullName") && !String.Equals(fullName, expectedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    // The Store catalog may lag the mirrored MSIX. Only accept a digest for this exact release.
+                    if (String.IsNullOrEmpty(moniker) || exactHash == null || exactHash == catalogHash)
+                        throw new InvalidDataException("发现新版 " + plan.PackageVersion + "，镜像尚未提供匹配的校验值。已保留当前版本，请稍后重新检查。");
+                    plan.Sha256 = exactHash;
+                }
+                else
+                {
+                    if ((exactHash != null && exactHash != catalogHash) ||
+                        (catalog.ContainsKey("contentLength") && Convert.ToInt64(catalog["contentLength"]) != plan.Length))
+                        throw new InvalidDataException("镜像对同一版本提供了不同的校验信息，已停止下载。请稍后重新检查。");
+                    plan.Sha256 = catalogHash;
+                }
                 plan.Url = new Uri("https://codexapp.agentsmirror.com/latest/win-" + architecture);
             }
             else
@@ -89,12 +130,52 @@ namespace CodexZhLauncher
                 String.IsNullOrWhiteSpace(plan.Version) || plan.Version.Length > 80 || !System.Text.RegularExpressions.Regex.IsMatch(plan.Version, @"^[0-9A-Za-z.\-]+$"))
                 throw new InvalidDataException("下载清单的版本、大小或校验信息无效。");
             plan.FileName = "Codex-" + (platform == "windows" ? plan.PackageVersion : plan.Version) + "-" + platform + "-" + architecture + (platform == "windows" ? ".msix" : ".dmg");
-            return plan;
+            check.Download = plan;
+            return check;
         }
+        private static string WindowsChecksum(Dictionary<string,object> root, string expectedName)
+        {
+            if (!root.ContainsKey("derived")) return null;
+            var derived = Object(root, "derived");
+            if (!derived.ContainsKey("latestChecksums")) return null;
+            string digest = null;
+            foreach (var pair in Object(derived, "latestChecksums"))
+            {
+                if (!String.Equals(pair.Key, expectedName + ".msix", StringComparison.OrdinalIgnoreCase)) continue;
+                var value = pair.Value as string;
+                if (digest != null || !IsHash(value) || value.Length != 64)
+                    throw new InvalidDataException("镜像中该版本的 SHA-256 无效或重复。");
+                digest = value.ToLowerInvariant();
+            }
+            return digest;
+        }
+
         public static string NativeArchitecture
         {
             get { return String.Equals(Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"), "ARM64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64"; }
         }
+        internal static CodexInstall NewestInstalled(IEnumerable<CodexInstall> installs)
+        {
+            CodexInstall best = null;
+            Version highest = null;
+            foreach (var install in installs)
+            {
+                if (install == null) continue;
+                Version version;
+                if (!TryNumericVersion(install.Version, out version))
+                {
+                    if (best == null) best = install;
+                    continue;
+                }
+                if (highest == null || version > highest)
+                {
+                    best = install;
+                    highest = version;
+                }
+            }
+            return best;
+        }
+
         // Compare package versions, never Windows appVersion against an MSIX version.
         public static bool NeedsUpdate(string installed, string latest)
         {
@@ -145,6 +226,20 @@ namespace CodexZhLauncher
             return !result.Success && (result.Error ?? "").StartsWith("MSIX_IN_USE:",StringComparison.Ordinal);
         }
 
+        internal static string DescribeDeploymentFailure(string details)
+        {
+            if (!String.IsNullOrEmpty(details) && details.IndexOf("0x80073D28",StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Codex 安装包包含需要管理员权限的 Windows 打包服务（0x80073D28）。可通过 Windows App Installer 打开已校验的离线安装包，并按系统提示完成安装。";
+            return details ?? String.Empty;
+        }
+
+        internal static bool IsAdministratorDeploymentRequired(ProcessResult result)
+        {
+            if (result == null || result.Success) return false;
+            var details=(result.Error ?? String.Empty)+"\n"+(result.Output ?? String.Empty);
+            return details.IndexOf("0x80073D28",StringComparison.OrdinalIgnoreCase)>=0;
+        }
+
         // A null result means the user declined the second, target-only deployment.
         internal static async Task<ProcessResult> DeployWindowsAsync(Func<bool,Task<ProcessResult>> deploy,
             Func<bool> confirmShutdown, Func<bool> isRunning)
@@ -157,12 +252,49 @@ namespace CodexZhLauncher
             return await deploy(true);
         }
 
-        internal static string BuildWindowsInstallScript(CodexDownloadPlan plan, string file, bool forceTargetShutdown=false)
+        internal static async Task<CodexInstall> UpdateSystemAsync(CodexInstall expected, CodexDownloadPlan plan,
+            string file, Func<Task<CodexInstall>> detect, Func<CodexInstall,bool> isRunning,
+            Func<string,Task<ProcessResult>> deploy, bool firstInstall = false)
+        {
+            // Validate the complete plan even if another updater has already finished.
+            if(firstInstall && expected!=null)throw new InvalidOperationException("首次安装目标必须为空。");
+            var script = BuildWindowsInstallScript(plan, file, false, !firstInstall, firstInstall);
+            var current = await detect();
+            if(firstInstall)
+            {
+                if(current!=null)throw new InvalidOperationException("已检测到官方客户端，请重新检查更新，避免重复安装。");
+            }
+            else
+            {
+                if (!CodexInstallPolicy.CanUpdateSystem(expected,current))
+                    throw new InvalidOperationException("官方客户端已移除或安装身份发生变化，已停止本次更新。请重新检测。");
+                if (!NeedsUpdate(current.Version,plan.PackageVersion)) return current;
+                if (isRunning(current))
+                    throw new CodexInstallPendingException(current,plan.PackageVersion,"官方客户端仍在运行，或有进程状态无法确认；检查和下载已完成，不会自动关闭应用。");
+            }
+            var result = await deploy(script);
+            if (!result.Success)
+            {
+                if (IsPackageInUse(result))
+                    throw new CodexInstallPendingException(current,plan.PackageVersion,"Windows 报告安装文件被占用（0x80073D02）；不会强制关闭应用。");
+                throw new InvalidOperationException(DescribeDeploymentFailure(result.Error + "\n" + result.Output));
+            }
+            var installed = await detect();
+            if (!CodexInstallPolicy.CanUpdateSystem(firstInstall?installed:expected,installed) || NeedsUpdate(installed.Version,plan.PackageVersion))
+                throw new InvalidOperationException("安装命令已结束，但尚未检测到目标版本的有效系统安装。请重新检测或使用 Microsoft Store 更新。");
+            return installed;
+        }
+
+        internal static string BuildWindowsInstallScript(CodexDownloadPlan plan, string file, bool forceTargetShutdown=false, bool requireInstalled=false, bool requireAbsent=false)
         {
             return BuildWindowsVerificationScript(plan,file)+
                 "$family="+PowerShellLiteral(plan.PackageFamilyName)+"; $target=[version]"+PowerShellLiteral(plan.PackageVersion)+"; "+
                 "function Get-CurrentCodex { Get-AppxPackage -Name 'OpenAI.Codex' | Where-Object {$_.PackageFamilyName -eq $family} | Sort-Object Version -Descending | Select-Object -First 1 }; "+
-                "$cur=Get-CurrentCodex; if($cur -and [version]$cur.Version -ge $target){Write-Output 'Codex is already current or newer'; exit 0}; "+
+                "$cur=Get-CurrentCodex; "+
+                (requireAbsent ? "if($null -ne $cur){throw 'System installation appeared; recheck updates'}; " : "")+
+                (requireAbsent ? "if(@(Get-Process -Name Codex,ChatGPT -ErrorAction SilentlyContinue).Count -gt 0){throw 'Codex is running; close existing copies before first system install'}; " : "")+
+                (requireInstalled ? "if($null -eq $cur){throw 'System installation disappeared; update cancelled'}; " : "")+
+                "if($cur -and [version]$cur.Version -ge $target -and $cur.Status -eq 'Ok'){Write-Output 'Codex is already current or newer'; exit 0}; "+
                 "$cmd=Get-Command Add-AppxPackage; $deploy=@{}; "+
                 "if($cmd.Parameters.ContainsKey('LiteralPath')){$deploy['LiteralPath']=$file}else{$deploy['Path']=$file}; "+
                 (forceTargetShutdown ?
@@ -235,13 +367,13 @@ namespace CodexZhLauncher
             }
         }
 
-        public static async Task<string> DownloadAsync(CodexDownloadPlan plan, string directory, IProgress<string> progress, CancellationToken token)
+        public static async Task<string> DownloadAsync(CodexDownloadPlan plan, string directory, IProgress<string> progress, CancellationToken token, bool automatic)
         {
             using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan })
-                return await DownloadAsync(plan, directory, progress, token, client, AppLog.Write).ConfigureAwait(false);
+                return await DownloadAsync(plan, directory, progress, token, client, AppLog.Write, automatic).ConfigureAwait(false);
         }
 
-        internal static async Task<string> DownloadAsync(CodexDownloadPlan plan, string directory, IProgress<string> progress, CancellationToken token, HttpClient client, Action<string> log = null)
+        internal static async Task<string> DownloadAsync(CodexDownloadPlan plan, string directory, IProgress<string> progress, CancellationToken token, HttpClient client, Action<string> log = null, bool automatic = false)
         {
             var target = Path.Combine(directory, CacheFileName(plan));
             if (!IsMirrorAddress(plan.Url) || plan.Length <= 0 || plan.Length > 4L * 1024 * 1024 * 1024)
@@ -277,6 +409,27 @@ namespace CodexZhLauncher
                     return target;
                 }
 
+                var failedCheck = target + ".checksum-failed";
+                if (automatic && File.Exists(failedCheck))
+                    throw new InvalidDataException("上次安装包校验失败，镜像校验值尚未变化。已暂停自动下载，可稍后手动检查。");
+
+                // Some mirror manifests omit packageFullName but reuse the previous release's hash.
+                if (plan.Architecture == "x64" || plan.Architecture == "arm64")
+                {
+                    var pattern = plan.Sha256.ToLowerInvariant() + "-Codex-*-windows-" + plan.Architecture + ".msix";
+                    foreach (var other in Directory.EnumerateFiles(directory, pattern))
+                    {
+                        if (progress != null) progress.Report("正在核对其他版本的缓存…");
+                        try
+                        {
+                            using (var input = new FileStream(other, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true))
+                                await CopyVerifiedAsync(input, Stream.Null, input.Length, plan.Sha256, null, token).ConfigureAwait(false);
+                        }
+                        catch (InvalidDataException) { continue; }
+                        throw new InvalidDataException("镜像校验值与本机缓存的其他版本相同，已停止下载。请稍后重新检查。");
+                    }
+                }
+
                 // Prefer the direct R2 mirror. Try the public mirror router on failure.
                 var direct = new UriBuilder(plan.Url) { Host = "codexapp-r2.agentsmirror.com" }.Uri;
                 var sources = new[] { direct, plan.Url, direct };
@@ -286,16 +439,11 @@ namespace CodexZhLauncher
                     token.ThrowIfCancellationRequested();
                     var length = File.Exists(temp) ? new FileInfo(temp).Length : 0;
                     if (length > plan.Length) { File.Delete(temp); length = 0; }
+                    bool resumed = length == plan.Length;
                     try
                     {
                         if (length != plan.Length)
-                            await FetchPartialAsync(client, source, temp, length, plan.Length, progress, token).ConfigureAwait(false);
-                        if (progress != null) progress.Report("正在校验下载大小和 SHA-256…");
-                        try { await VerifyFileAsync(temp, plan, token).ConfigureAwait(false); }
-                        catch (InvalidDataException) { File.Delete(temp); throw; }
-                        token.ThrowIfCancellationRequested();
-                        File.Move(temp, target);
-                        return target;
+                            resumed = await FetchPartialAsync(client, source, temp, length, plan.Length, progress, token).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
@@ -305,7 +453,27 @@ namespace CodexZhLauncher
                             ex is HttpRequestException && !(ex is MirrorHttpException) ? "网络连接失败" : ex.Message;
                         failures.Add(source.Host + "：" + detail);
                         if (log != null) log("codex.download.retry " + failures[failures.Count - 1]);
+                        continue;
                     }
+                    if (progress != null) progress.Report("正在校验下载大小和 SHA-256…");
+                    try { await VerifyFileAsync(temp, plan, token).ConfigureAwait(false); }
+                    catch (InvalidDataException ex)
+                    {
+                        File.Delete(temp);
+                        // A partial file may have a corrupt prefix. A complete fresh transfer is conclusive.
+                        if (resumed)
+                        {
+                            failures.Add("续传文件校验失败，已清除损坏的断点。");
+                            continue;
+                        }
+                        if (!File.Exists(failedCheck))
+                            using (File.Open(failedCheck, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+                        throw new InvalidDataException("安装包 SHA-256 与镜像清单不一致，已停止自动下载。请稍后重新检查。", ex);
+                    }
+                    token.ThrowIfCancellationRequested();
+                    File.Move(temp, target);
+                    if (File.Exists(failedCheck)) File.Delete(failedCheck);
+                    return target;
                 }
                 throw new IOException("镜像下载未完成，重新检查可继续下载。 " + String.Join(" / ", failures));
             }
@@ -333,7 +501,7 @@ namespace CodexZhLauncher
             return offset;
         }
 
-        private static async Task FetchPartialAsync(HttpClient client, Uri url, string file, long offset, long total, IProgress<string> progress, CancellationToken token)
+        private static async Task<bool> FetchPartialAsync(HttpClient client, Uri url, string file, long offset, long total, IProgress<string> progress, CancellationToken token)
         {
             HttpResponseMessage response;
             using (var connect = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -372,6 +540,7 @@ namespace CodexZhLauncher
                                 position * 100 / total, position / 1048576.0, total / 1048576.0, rate));
                     }
                     if (position != total) throw new IOException("镜像提前断开连接，已保留下载进度。");
+                    return start > 0;
                 }
             }
         }

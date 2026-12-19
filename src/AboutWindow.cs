@@ -33,9 +33,9 @@ namespace CodexZhLauncher
         public AboutWindow(Window owner, WorkspaceSettings preferences = null)
         {
             Owner = owner;
-            Title = "关于 Codex 汉化增强工具";
+            Title = "设置与关于 · Codex 汉化增强工具";
             Width = 500;
-            Height = 435;
+            Height = 495;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = CanvasColor;
@@ -100,6 +100,17 @@ namespace CodexZhLauncher
                 };
                 settings.Children.Add(autoCheck);
             }
+            var locateButton = BuildButton("手动定位 Codex", false);
+            locateButton.HorizontalAlignment = HorizontalAlignment.Left;
+            locateButton.Margin = new Thickness(0,0,0,18);
+            locateButton.ToolTip = "自动检测不到安装时使用；定位后自动归类为官方客户端或便携版。";
+            locateButton.Click += async delegate {
+                var main = Owner as MainWindow;
+                if(main == null) return;
+                Close();
+                await main.SelectPortableAsync();
+            };
+            settings.Children.Add(locateButton);
             root.Children.Add(settings);
 
             var updateGrid = new Grid

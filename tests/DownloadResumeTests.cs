@@ -23,6 +23,7 @@ namespace CodexZhLauncher
             var plan = new CodexDownloadPlan
             {
                 FileName = "Codex-1.2.3.0-windows-x64.msix",
+                Architecture = "x64",
                 Length = bytes.Length,
                 Sha256 = hash,
                 Url = new Uri("https://codexapp.agentsmirror.com/latest/win-x64")
@@ -54,6 +55,20 @@ namespace CodexZhLauncher
                     File.Move(target, Path.Combine(folder, Guid.NewGuid().ToString("N") + "-" + plan.FileName));
                     check(CodexDownloads.DownloadAsync(plan, folder, null, CancellationToken.None, client).GetAwaiter().GetResult() == target,
                         "previous_version_cache_reused");
+                    var old = target.Replace("1.2.3.0-windows", "1.2.2.0-windows");
+                    File.Move(target, old);
+                    plan.Length++;
+                    try
+                    {
+                        CodexDownloads.DownloadAsync(plan, folder, null, CancellationToken.None, client).GetAwaiter().GetResult();
+                        throw new Exception("Expected cross-version checksum conflict");
+                    }
+                    catch (InvalidDataException)
+                    {
+                        check(File.Exists(old), "conflicting_cached_hash_preserved_without_download");
+                    }
+                    plan.Length--;
+                    File.Move(old, target);
                 }
 
                 File.Delete(target);
@@ -82,6 +97,39 @@ namespace CodexZhLauncher
                 }
 
                 File.Delete(target);
+                var requests = 0;
+                using (var client = new HttpClient(new FakeMirror((request, attempt) =>
+                {
+                    requests++;
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[bytes.Length]) };
+                })))
+                {
+                    try
+                    {
+                        CodexDownloads.DownloadAsync(plan, folder, null, CancellationToken.None, client).GetAwaiter().GetResult();
+                        throw new Exception("Expected checksum failure");
+                    }
+                    catch (InvalidDataException)
+                    {
+                        check(requests == 1 && !File.Exists(partial) && !File.Exists(target), "checksum_failure_stops_mirror_retries");
+                    }
+                    try
+                    {
+                        CodexDownloads.DownloadAsync(plan, folder, null, CancellationToken.None, client, automatic:true).GetAwaiter().GetResult();
+                        throw new Exception("Expected automatic download to remain paused");
+                    }
+                    catch (InvalidDataException)
+                    {
+                        check(requests == 1, "checksum_failure_next_session_skips_network");
+                    }
+                }
+                using (var client = new HttpClient(new FakeMirror((request, attempt) =>
+                    new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) })))
+                {
+                    var saved = CodexDownloads.DownloadAsync(plan, folder, null, CancellationToken.None, client).GetAwaiter().GetResult();
+                    check(File.Exists(saved) && !File.Exists(target+".checksum-failed"), "checksum_manual_retry_recovers");
+                    File.Delete(saved);
+                }
                 File.WriteAllBytes(partial, bytes.Take(2).ToArray());
                 using (var stop = new CancellationTokenSource())
                 using (var client = new HttpClient(new FakeMirror((request, attempt) =>

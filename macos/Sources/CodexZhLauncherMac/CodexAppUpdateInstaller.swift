@@ -133,10 +133,11 @@ enum CodexAppUpdateInstaller {
         "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    private static func validate(_ bundle: URL, version: String, packageVersion: String? = nil, team: String, architecture: String,
+    static func validate(_ bundle: URL, version: String, packageVersion: String? = nil, team: String, architecture: String,
                                  bundleIdentifier: String = codexBundleID) throws -> URL {
         let resolved = bundle.standardizedFileURL.resolvingSymlinksInPath()
-        guard bundle.pathExtension.lowercased() == "app",
+        guard bundleIdentifier == codexBundleID, team == "2DC432GLL2", ["arm64", "x64"].contains(architecture),
+              bundle.standardizedFileURL == resolved, bundle.pathExtension.lowercased() == "app",
               let info = NSDictionary(contentsOf: resolved.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
               info["CFBundleIdentifier"] as? String == bundleIdentifier,
               info["CFBundleShortVersionString"] as? String == version,
@@ -150,7 +151,7 @@ enum CodexAppUpdateInstaller {
         }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", resolved.path])
         let details = try output("/usr/bin/codesign", ["-dv", "--verbose=4", resolved.path])
-        guard details.contains("TeamIdentifier=\(team)") else { throw WorkspaceServiceError.invalid("Codex Apple Developer Team ID 不匹配。") }
+        guard details.split(whereSeparator: \.isNewline).contains(Substring("TeamIdentifier=\(team)")) else { throw WorkspaceServiceError.invalid("Codex Apple Developer Team ID 不匹配。") }
         let arches = try output("/usr/bin/lipo", ["-archs", executable.path]).split(whereSeparator: \.isWhitespace).map(String.init)
         guard arches.contains(architecture == "arm64" ? "arm64" : "x86_64") else {
             throw WorkspaceServiceError.invalid("Codex 更新包与本机处理器架构不匹配。")

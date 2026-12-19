@@ -8,8 +8,8 @@ using System.Windows;
 [assembly: System.Reflection.AssemblyCompany("Codex Localization Enhancer Community")]
 [assembly: System.Reflection.AssemblyProduct("Codex 汉化增强工具")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright 2026")]
-[assembly: System.Reflection.AssemblyVersion("0.8.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.8.4.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.9.0.0")]
 
 namespace CodexZhLauncher
 {
@@ -67,7 +67,12 @@ namespace CodexZhLauncher
                 return;
             }
 
-            var install = CodexDiscovery.DetectAsync().GetAwaiter().GetResult();
+            var managedOnly = command == "--launch-managed-zh";
+            var systemOnly = command == "--launch-system-zh";
+            var install = systemOnly ? CodexDiscovery.DetectStorePackageAsync(true).GetAwaiter().GetResult() : managedOnly ? CodexDiscovery.GetManagedPortableInstall() : CodexDiscovery.DetectAsync().GetAwaiter().GetResult();
+            if(systemOnly && install==null)throw new InvalidOperationException("未找到 Codex 官方客户端，请先完成安装。");
+            if (managedOnly && install == null)
+                throw new InvalidOperationException("旧便携版已不存在，请通过下载页安装官方客户端并重新创建快捷方式。");
             if (command == "--diagnostics")
             {
                 PrintDiagnostics(install);
@@ -85,9 +90,9 @@ namespace CodexZhLauncher
                 return;
             }
 
-            if (command == "--launch-zh" || command == "--launch-en")
+            if (systemOnly || managedOnly || command == "--launch-zh" || command == "--launch-en")
             {
-                var locale = command == "--launch-zh" ? "zh-CN" : "en-US";
+                var locale = command == "--launch-en" ? "en-US" : "zh-CN";
                 var report = LocalizationRuntime.LaunchAsync(install, locale).GetAwaiter().GetResult();
                 Output(report.Message);
                 Output(String.Format("pid={0}; renderer_port={1}; inspector_port={2}",
@@ -97,7 +102,7 @@ namespace CodexZhLauncher
                 return;
             }
 
-            throw new ArgumentException("未知参数。可用参数：--diagnostics、--self-test、--launch-zh、--launch-en、--localize-running");
+            throw new ArgumentException("未知参数。可用参数：--diagnostics、--self-test、--launch-zh、--launch-en、--launch-system-zh、--localize-running（旧便携快捷方式仍兼容）");
         }
 
         private static void PrintDiagnostics(CodexInstall install)

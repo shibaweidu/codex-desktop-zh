@@ -40,6 +40,19 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertTrue(CodexDiscovery.isPath("/Applications/Codex.app/Contents/MacOS/Codex", within: "/Applications/Codex.app"))
         XCTAssertFalse(CodexDiscovery.isPath("/Applications/Codex.app.old/Contents/MacOS/Codex", within: "/Applications/Codex.app"))
     }
+    func testDownloadDiscoveryDoesNotAcceptUnrelatedSavedApplication() throws {
+        let bundle = try makeBundle(name: "ChatGPT", executable: "ChatGPT")
+        let suite = "CodexZhLauncherTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let discovery = CodexDiscovery(defaults: defaults)
+        _ = try discovery.useBundle(bundle)
+        // If the machine has a real Codex, discovery may select it, but must never
+        // treat our com.example.codex fixture as the supported download target.
+        let target = discovery.detect(bundleIdentifier: "com.openai.codex")
+        XCTAssertNotEqual(target?.bundleURL, bundle.standardizedFileURL.resolvingSymlinksInPath())
+        if let target { XCTAssertEqual(target.bundleIdentifier, "com.openai.codex") }
+    }
 
     func testManualSelectionPersistsValidatedPath() throws {
         let bundle = try makeBundle(name: "ChatGPT", executable: "ChatGPT")

@@ -353,7 +353,8 @@ namespace CodexZhLauncher
             SetBusy(true, "正在检测 Codex", "读取本机安装状态");
             try
             {
-                var detected = await CodexDiscovery.DetectAsync();
+                knownInstalls = await CodexDiscovery.FindInstallsAsync();
+                var detected = knownInstalls.Find(x=>x.IsStorePackage) ?? CodexInstallPolicy.Select(knownInstalls, null, CodexProcessManager.Scan);
                 if (currentInstall == null || detected == null || !String.Equals(currentInstall.ExecutablePath, detected.ExecutablePath, StringComparison.OrdinalIgnoreCase))
                     lastLaunchReport = null;
                 currentInstall = detected;
@@ -381,7 +382,7 @@ namespace CodexZhLauncher
                 SetBusy(false, null, null);
                 if (failed)
                 {
-                    primaryLabel.Text = "选择 Codex";
+                    primaryLabel.Text = "手动定位 Codex";
                     primaryButton.IsEnabled = true;
                 }
                 else
@@ -419,17 +420,29 @@ namespace CodexZhLauncher
             if (busy) return;
             if (currentInstall == null || !currentInstall.IsValid)
             {
-                SetStatus("未找到 Codex", "选择 Codex.exe 或 ChatGPT.exe", Danger);
+                SetStatus("未找到 Codex", "可手动定位 Codex.exe 或 ChatGPT.exe，官方客户端和便携版均可识别。", Danger);
                 SetRestartButtonMode(false);
-                primaryLabel.Text = "选择 Codex";
+                primaryLabel.Text = "手动定位 Codex";
                 primaryButton.IsEnabled = true;
                 lastRunningCount = 0;
                 return;
             }
 
             var running = CodexDiscovery.CountRunningCodexProcesses(currentInstall);
+            var conflict = CodexInstallPolicy.LaunchConflict(currentInstall, knownInstalls, CodexProcessManager.Scan);
+            if (conflict != null)
+            {
+                SetRestartButtonMode(false);
+                SetStatus("另一版本正在运行或状态待确认", conflict, Warning);
+                primaryLabel.Text = "请先退出另一版本";
+                primaryButton.IsEnabled = false;
+                return;
+            }
             if(lastLaunchReport != null && lastLaunchReport.SessionProcess != null && !CodexProcessManager.Scan(currentInstall).Verified.Exists(p => p.Id==lastLaunchReport.SessionProcess.Id && p.StartTimeUtcTicks==lastLaunchReport.SessionProcess.StartTimeUtcTicks))
+            {
+                if(!lastLaunchReport.Complete)lastOperationError="目标 Codex 已退出，启动与汉化未完成。无需重新下载，请查看日志。";
                 lastLaunchReport=null;
+            }
             if (!String.IsNullOrWhiteSpace(lastOperationError))
             {
                 SetRestartButtonMode(running > 0);
@@ -479,8 +492,8 @@ namespace CodexZhLauncher
             shutdownFailureDetail = null;
             lastLaunchReport = null;
             SetRestartButtonMode(false);
-            var source = currentInstall.Kind == "Microsoft Store"
-                ? "Microsoft Store · 包版本 " + currentInstall.Version
+            var source = currentInstall.IsStorePackage
+                ? "官方客户端 · Microsoft Store / MSIX · 包版本 " + currentInstall.Version
                 : currentInstall.DisplayName;
             SetStatus("已就绪", source, Accent);
             primaryLabel.Text = "汉化并启动";
@@ -534,6 +547,14 @@ namespace CodexZhLauncher
         private async Task ConfirmCloseAndRestartAsync()
         {
             if (busy || currentInstall == null) return;
+            SetBusy(true, "正在检查所有 Codex 版本", "不会关闭其他版本");
+            try
+            {
+                var conflict = await CodexDiscovery.GetLaunchConflictAsync(currentInstall);
+                if(conflict != null) { lastOperationError=conflict; AppendLog(conflict,Warning); return; }
+            }
+            catch(Exception ex) {lastOperationError=ex.Message;AppendLog("启动检查失败："+ex.Message,Danger);return;}
+            finally {SetBusy(false,null,null);UpdatePresentation();}
             var running = CodexProcessManager.Scan(currentInstall);
             if (running.TotalPotentialCount == 0)
             {
@@ -564,6 +585,8 @@ namespace CodexZhLauncher
             AppLog.Write("ui.restart.confirmed");
             try
             {
+                var conflict = await CodexDiscovery.GetLaunchConflictAsync(currentInstall);
+                if(conflict != null) throw new InvalidOperationException(conflict);
                 var report = await CodexProcessManager.ShutdownAsync(
                     currentInstall,
                     TimeSpan.FromSeconds(5),
@@ -613,34 +636,37 @@ namespace CodexZhLauncher
             if (restart) await LaunchChineseAsync();
         }
 
-        private async Task SelectPortableAsync()
+        internal async Task SelectPortableAsync()
         {
             if (busy) return;
             var dialog = new OpenFileDialog
             {
-                Title = "选择 Codex Desktop",
+                Title = "手动定位 Codex（自动识别安装类型）",
                 Filter = "Codex Desktop|Codex.exe;ChatGPT.exe|可执行文件|*.exe",
                 CheckFileExists = true,
                 Multiselect = false
             };
             if (dialog.ShowDialog(this) != true) return;
 
+            SetBusy(true, "正在识别所选 Codex", "核对系统注册和安装目录");
             try
             {
-                currentInstall = CodexDiscovery.UsePortableExecutable(dialog.FileName);
+                currentInstall = await CodexDiscovery.LocateExecutableAsync(dialog.FileName);
+                knownInstalls.RemoveAll(x=>CodexInstallPolicy.SameInstall(x,currentInstall));
+                knownInstalls.Add(currentInstall);
                 lastLaunchReport = null;
                 lastOperationError = null;
                 shutdownFailureDetail = null;
-                AppendLog("已选择便携版：" + dialog.FileName, Accent);
-                UpdatePresentation();
+                AppendLog("已定位 " + currentInstall.DisplayName + "：" + dialog.FileName, Accent);
             }
             catch (Exception ex)
             {
+                lastOperationError = ex.Message;
                 SetStatus("无法使用所选文件", ex.Message, Danger);
-                AppendLog("选择便携版失败：" + ex.Message, Danger);
+                AppendLog("手动定位失败：" + ex.Message, Danger);
                 AppLog.Write("portable.select.failed " + ex);
             }
-            await Task.FromResult(0);
+            finally { SetBusy(false,null,null); UpdatePresentation(); }
         }
 
         private void ApplyToolIcon()
@@ -727,6 +753,8 @@ namespace CodexZhLauncher
             if (themeOptions != null) themeOptions.IsEnabled = !value;
             if (value) primaryLabel.Text = "正在处理";
             if (title != null) SetStatus(title, detail ?? "", TextSecondary);
+            if (!value && activePage == "下载 Codex" && !closeAfterDownload)
+                Dispatcher.BeginInvoke(new Action(StartCodexMirrorCheck));
         }
 
         private void SetRestartButtonMode(bool value)

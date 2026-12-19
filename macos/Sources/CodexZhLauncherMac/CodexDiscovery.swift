@@ -12,9 +12,10 @@ struct CodexDiscovery {
         self.defaults = defaults
     }
 
-    func detect() -> CodexInstall? {
+    func detect(bundleIdentifier: String? = nil) -> CodexInstall? {
         if let saved = defaults.string(forKey: Self.savedPathKey),
-           let install = try? buildInstall(bundleURL: URL(fileURLWithPath: saved), kind: "已保存路径") {
+           let install = try? buildInstall(bundleURL: URL(fileURLWithPath: saved), kind: "已保存路径"),
+           bundleIdentifier == nil || install.bundleIdentifier == bundleIdentifier {
             return install
         }
 
@@ -27,6 +28,7 @@ struct CodexDiscovery {
             homeApplications.appendingPathComponent("ChatGPT.app", isDirectory: true)
         ]
         let installs = candidates.compactMap { try? buildInstall(bundleURL: $0, kind: "自动检测") }
+            .filter { bundleIdentifier == nil || $0.bundleIdentifier == bundleIdentifier }
         return installs.sorted { left, right in
             if left.bundleURL.lastPathComponent != right.bundleURL.lastPathComponent {
                 return left.bundleURL.lastPathComponent == "Codex.app"
