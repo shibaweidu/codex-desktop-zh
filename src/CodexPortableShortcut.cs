@@ -1,7 +1,8 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 
 namespace CodexZhLauncher
 {
@@ -30,26 +31,22 @@ namespace CodexZhLauncher
                 throw new ArgumentException("快捷方式路径必须以 .lnk 结尾。", "shortcutPath");
             var fullShortcut = Path.GetFullPath(shortcutPath);
             Directory.CreateDirectory(Path.GetDirectoryName(fullShortcut));
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null) throw new InvalidOperationException("Windows Script Host 不可用，无法创建快捷方式。");
-            object shell = null;
-            object link = null;
+            // Use the Unicode Shell API. WScript's shortcut persistence can turn
+            // Chinese file names into question marks on English Windows.
+            var link = (IShellLinkW)new ShellLink();
             try
             {
-                shell = Activator.CreateInstance(shellType);
-                link = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { fullShortcut });
-                SetProperty(link, "TargetPath", Path.GetFullPath(targetPath));
-                SetProperty(link, "Arguments", arguments);
-                SetProperty(link, "WorkingDirectory", Path.GetDirectoryName(Path.GetFullPath(targetPath)));
-                SetProperty(link, "Description", String.IsNullOrWhiteSpace(description) ? "Codex 汉化增强工具" : description);
-                SetProperty(link, "IconLocation", Path.GetFullPath(targetPath) + ",0");
-                link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+                link.SetPath(Path.GetFullPath(targetPath));
+                link.SetArguments(arguments);
+                link.SetWorkingDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath)));
+                link.SetDescription(String.IsNullOrWhiteSpace(description) ? "Codex 汉化增强工具" : description);
+                link.SetIconLocation(Path.GetFullPath(targetPath), 0);
+                ((IPersistFile)link).Save(fullShortcut, true);
                 return fullShortcut;
             }
             finally
             {
                 if (link != null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
-                if (shell != null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
             }
         }
 
@@ -65,26 +62,45 @@ namespace CodexZhLauncher
 
         private static string ReadProperty(string shortcutPath, string propertyName)
         {
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null) throw new InvalidOperationException("Windows Script Host 不可用，无法读取快捷方式。");
-            object shell = null;
-            object link = null;
+            var link = (IShellLinkW)new ShellLink();
             try
             {
-                shell = Activator.CreateInstance(shellType);
-                link = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { Path.GetFullPath(shortcutPath) });
-                return Convert.ToString(link.GetType().InvokeMember(propertyName, BindingFlags.GetProperty, null, link, null));
+                ((IPersistFile)link).Load(Path.GetFullPath(shortcutPath), 0);
+                var value = new StringBuilder(32768);
+                if (propertyName == "TargetPath") link.GetPath(value, value.Capacity, IntPtr.Zero, 4);
+                else link.GetArguments(value, value.Capacity);
+                return value.ToString();
             }
             finally
             {
                 if (link != null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
-                if (shell != null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
             }
         }
 
-        private static void SetProperty(object target, string propertyName, object value)
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        private class ShellLink { }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellLinkW
         {
-            target.GetType().InvokeMember(propertyName, BindingFlags.SetProperty, null, target, new[] { value });
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int count, IntPtr findData, uint flags);
+            void GetIDList(out IntPtr item);
+            void SetIDList(IntPtr item);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int count);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int count);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int count);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string text);
+            void GetHotkey(out short hotkey);
+            void SetHotkey(short hotkey);
+            void GetShowCmd(out int command);
+            void SetShowCmd(int command);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int count, out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+            void Resolve(IntPtr window, uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
         }
     }
 }

@@ -40,7 +40,7 @@ enum MacFirstInstall {
         try Task.checkCancellation()
         guard try !hasExisting() else { throw conflict() }
         let parent = applications.standardizedFileURL
-        guard parent == parent.resolvingSymlinksInPath(), parent.lastPathComponent == "Applications" else {
+        guard parent.path == parent.resolvingSymlinksInPath().path, parent.lastPathComponent == "Applications" else {
             throw WorkspaceServiceError.invalid("应用程序目录包含符号链接或路径无效，未安装。")
         }
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -85,7 +85,7 @@ enum MacFirstInstall {
         let prepared = try CodexDiscovery().buildInstall(bundleURL: staged, kind: "官方客户端")
         try system.detach(point); mounted = false
         try Task.checkCancellation()
-        guard try !hasExisting(), !existsIncludingLink(target), parent == parent.resolvingSymlinksInPath() else { throw conflict() }
+        guard try !hasExisting(), !existsIncludingLink(target), parent.path == parent.resolvingSymlinksInPath().path else { throw conflict() }
         // RENAME_EXCL makes the last step atomic and refuses a concurrently created app.
         let moved = staged.path.withCString { source in
             target.path.withCString { destination in renamex_np(source, destination, UInt32(RENAME_EXCL)) }
@@ -106,7 +106,7 @@ enum MacFirstInstall {
 
     private static func validateLinks(_ app: URL) throws {
         let canonical = app.standardizedFileURL
-        guard canonical == canonical.resolvingSymlinksInPath(),
+        guard canonical.path == canonical.resolvingSymlinksInPath().path,
               let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isSymbolicLinkKey]) else {
             throw WorkspaceServiceError.invalid("应用目录是符号链接或无法读取。")
         }
