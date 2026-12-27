@@ -84,11 +84,15 @@ namespace CodexZhLauncher
                 {
                     var candidate=probe.Identity;
                     if(candidate.Id!=processId || candidate.StartTimeUtcTicks<=0 ||
-                        !String.Equals(candidate.ExecutablePath,install.ExecutablePath,StringComparison.OrdinalIgnoreCase) ||
+                        !SameExecutablePath(candidate.ExecutablePath,install.ExecutablePath) ||
                         (session!=null && session.StartTimeUtcTicks!=candidate.StartTimeUtcTicks))
                     {
-                        if(log!=null)log("进程身份不符：PID、路径或启动时间发生变化，停止验证。");
-                        throw new InvalidOperationException("Codex 进程身份与本次启动不符，已停止汉化。不会连接其他实例。");
+                        var reason=candidate.Id!=processId ? "PID 不一致" : candidate.StartTimeUtcTicks<=0 ? "启动时间无效" :
+                            session!=null && session.StartTimeUtcTicks!=candidate.StartTimeUtcTicks ? "启动时间改变" : "可执行文件路径不一致";
+                        if(log!=null)log("进程身份不符："+reason+"；expected_pid="+processId+" actual_pid="+candidate.Id+
+                            " expected_path="+install.ExecutablePath+" actual_path="+candidate.ExecutablePath+
+                            " expected_start="+(session==null?"first-read":session.StartTimeUtcTicks.ToString())+" actual_start="+candidate.StartTimeUtcTicks);
+                        throw new InvalidOperationException("Codex 进程身份验证失败（"+reason+"），已停止汉化。此检查与菜单 inspector 端口无关；请反馈日志中的 expected/actual 记录。");
                     }
                     if(session==null)session=candidate;
                     if(stableSince<0)stableSince=now;
@@ -105,6 +109,19 @@ namespace CodexZhLauncher
                     throw new InvalidOperationException("等待 8 秒仍无法稳定确认 Codex 进程身份。应用可能仍在运行，未继续汉化；无需重新下载，请查看日志。");
                 await delay((int)Math.Min(interval,timeout-now));
             }
+        }
+
+        private static bool SameExecutablePath(string actual,string expected)
+        {
+            if(String.IsNullOrWhiteSpace(actual) || String.IsNullOrWhiteSpace(expected))return false;
+            try
+            {
+                if(!Path.IsPathRooted(actual) || !Path.IsPathRooted(expected))return false;
+                return String.Equals(Path.GetFullPath(actual),Path.GetFullPath(expected),StringComparison.OrdinalIgnoreCase);
+            }
+            catch(ArgumentException){return false;}
+            catch(NotSupportedException){return false;}
+            catch(PathTooLongException){return false;}
         }
 
         public static uint Launch(CodexInstall install, string arguments)

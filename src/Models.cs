@@ -32,6 +32,7 @@ namespace CodexZhLauncher
         public bool Started;
         public bool LocaleApplied;
         public bool MenuApplied;
+        public bool MenuInterfaceUnavailable;
         public uint ProcessId;
         public int RendererPort;
         public int InspectorPort;
@@ -44,6 +45,19 @@ namespace CodexZhLauncher
         public bool Complete
         {
             get { return Started && LocaleApplied && MenuApplied; }
+        }
+
+        internal string StatusMessage(string locale)
+        {
+            if (Complete) return locale == "zh-CN"
+                ? "汉化完成：中文界面和当前全部原生菜单已生效。"
+                : "英文版已启动，语言设置已恢复。";
+            if (LocaleApplied) return MenuInterfaceUnavailable
+                ? "中文界面已验证；当前客户端菜单接口不可用，原生菜单未验证。无需重复下载客户端。"
+                : "中文界面已验证，菜单尚未通过完整验证；请查看菜单详情。";
+            if (MenuInterfaceUnavailable) return "界面语言尚未确认；当前客户端菜单接口不可用。请分别查看语言与菜单日志，不代表整个客户端不支持汉化。";
+            if (MenuApplied && locale == "zh-CN") return "原生菜单已汉化，但中文界面状态未能确认；详情请查看运行日志。";
+            return "中文界面和菜单尚未通过完整验证；请查看运行日志。";
         }
     }
 

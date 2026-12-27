@@ -322,11 +322,22 @@ namespace CodexZhLauncher
                 uri.Host == "codexapp-r2.agentsmirror.com" || uri.Host == "codexapp-s3.agentsmirror.com");
         }
 
+        internal static bool IsDownloadAddress(Uri uri)
+        {
+            if (IsMirrorAddress(uri)) return true;
+            // The community router now signs URLs for this bucket. Do not trust
+            // other buckets on the same shared storage host or log signed queries.
+            return uri != null && uri.IsAbsoluteUri && uri.Scheme == "https" && uri.IsDefaultPort &&
+                String.IsNullOrEmpty(uri.UserInfo) && uri.Host == "fgws3-ocloud.ihep.ac.cn" &&
+                uri.AbsolutePath.StartsWith("/20830-codex/", StringComparison.Ordinal) &&
+                uri.OriginalString.Split('?', '#')[0].IndexOf('%') < 0 && uri.AbsolutePath.IndexOf('\\') < 0;
+        }
+
         private static async Task<HttpResponseMessage> GetMirrorResponseAsync(HttpClient client, Uri uri, long offset, CancellationToken token)
         {
             for (var redirects = 0; redirects <= 4; redirects++)
             {
-                if (!IsMirrorAddress(uri)) throw new InvalidDataException("拒绝社区镜像域名之外的下载重定向。");
+                if (!IsDownloadAddress(uri)) throw new InvalidDataException("拒绝未许可的镜像地址（" + uri.Host + "），请更新工具或反馈日志。");
                 using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
                 {
                     request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");

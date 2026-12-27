@@ -132,20 +132,43 @@ namespace CodexZhLauncher
             var installLocation = GetString(values, "InstallLocation");
             var familyName = GetString(values, "PackageFamilyName");
             if (String.IsNullOrWhiteSpace(installLocation) || String.IsNullOrWhiteSpace(familyName)) return null;
+            return BuildStoreInstall(installLocation, familyName, GetString(values, "Version"));
+        }
 
-            var applicationId = ReadApplicationId(Path.Combine(installLocation, "AppxManifest.xml"));
-            if (String.IsNullOrWhiteSpace(applicationId)) applicationId = "App";
-
-            var executable = FindPackagedExecutable(installLocation);
+        internal static CodexInstall BuildStoreInstall(string installLocation, string familyName, string version)
+        {
+            // The AUMID and expected image must describe the same manifest entry.
+            // Picking the first Application and guessing ChatGPT.exe can disagree
+            // when a package contains multiple entry points or desktop executables.
+            var document = XDocument.Load(Path.Combine(installLocation, "AppxManifest.xml"));
+            var applications = document.Descendants().Where(x => x.Name.LocalName == "Application").ToList();
+            var application = applications.FirstOrDefault(x => (string)x.Attribute("Id") == "App") ??
+                applications.FirstOrDefault(x => IsDesktopExecutable((string)x.Attribute("Executable")));
+            if (application == null) throw new InvalidOperationException("Codex 安装清单中没有可验证的桌面入口。");
+            var applicationId = (string)application.Attribute("Id");
+            var relative = (string)application.Attribute("Executable");
+            if (String.IsNullOrWhiteSpace(applicationId) || !IsDesktopExecutable(relative) || Path.IsPathRooted(relative))
+                throw new InvalidOperationException("Codex 安装清单的桌面入口无效，未猜测启动路径。");
+            var root = Path.GetFullPath(installLocation).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            var executable = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!executable.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(executable))
+                throw new InvalidOperationException("Codex 安装清单的桌面文件不存在或不属于当前安装目录。");
             return new CodexInstall
             {
                 Kind = "官方客户端",
                 DisplayName = "Codex Desktop（官方客户端）",
-                Version = GetString(values, "Version") ?? "-",
+                Version = version ?? "-",
                 InstallLocation = installLocation,
                 ExecutablePath = executable,
                 AppUserModelId = familyName + "!" + applicationId
             };
+        }
+
+        private static bool IsDesktopExecutable(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) return false;
+            var name = Path.GetFileName(path.Replace('/', Path.DirectorySeparatorChar));
+            return name.Equals("Codex.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("ChatGPT.exe", StringComparison.OrdinalIgnoreCase);
         }
 
         private static CodexInstall LoadPortableInstall()
@@ -224,24 +247,6 @@ namespace CodexZhLauncher
                 if (Version.TryParse(value, out version) && version.Major >= 20 && version.Major < 100)
                     return value;
             return null;
-        }
-
-        private static string ReadApplicationId(string manifestPath)
-        {
-            try
-            {
-                var document = XDocument.Load(manifestPath);
-                var application = document.Descendants().FirstOrDefault(
-                    delegate(XElement element) { return element.Name.LocalName == "Application"; });
-                if (application == null) return null;
-                var id = application.Attributes().FirstOrDefault(
-                    delegate(XAttribute attribute) { return attribute.Name.LocalName == "Id"; });
-                return id == null ? null : id.Value;
-            }
-            catch
-            {
-                return null;
-            }
         }
 
         private static string FindPackagedExecutable(string installLocation)

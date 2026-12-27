@@ -15,7 +15,7 @@ Localization does not unpack or replace `app.asar`, modify installation files, o
 
 [Windows x64 EXE](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/Codex-Zh-Launcher-Windows-x64.exe) · [macOS Apple Silicon ZIP](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/Codex-Zh-Launcher-macOS-arm64.zip) · [macOS Intel ZIP](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/Codex-Zh-Launcher-macOS-x64.zip) · [SHA256SUMS.txt](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/SHA256SUMS.txt)
 
-Current version: **[v0.9.0](https://github.com/shibaweidu/codex-desktop-zh/releases/tag/v0.9.0)**. Includes Windows system installation/update and startup verification fixes, plus first-time macOS installation. The download links above select the latest stable release.
+Current version: **[v0.9.1](https://github.com/shibaweidu/codex-desktop-zh/releases/tag/v0.9.1)**. Fixes community mirror redirects on Windows/macOS, aligns Windows launch and verification entry points, and clarifies unavailable menu interfaces. The download links above select the latest stable release.
 
 ![Windows dark workspace showing successful Chinese UI and menu verification](docs/images/codex-zh-launcher-overview.png)
 
@@ -88,7 +88,7 @@ The launcher allocates two random loopback ports for each Codex session:
 - Chromium DevTools for applying the official `localeOverride` setting
 - Renderer menu services on newer Windows clients, with Electron main-process inspector support for older Windows clients and macOS
 
-Both endpoints bind to `127.0.0.1`. Localization and color presets do not change Codex installation files. The Windows v0.9.0 extracts the verified package into a separate directory when you use the download page.
+Both endpoints bind to `127.0.0.1`. Localization and color presets do not change Codex installation files. Since v0.9.0, the Windows download page installs or updates the registered system package; it no longer deploys a separate portable copy.
 
 ## Compatibility
 

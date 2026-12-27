@@ -127,6 +127,7 @@ namespace CodexZhLauncher
                 {
                     report.MenuDetail = await menuTask;
                     report.MenuApplied = HasStatus(report.MenuDetail, "ok");
+                    report.MenuInterfaceUnavailable = HasStatus(report.MenuDetail, "unavailable");
                 }
                 catch (Exception ex)
                 {
@@ -142,19 +143,11 @@ namespace CodexZhLauncher
             AppLog.Write("menu.detail " + report.MenuDetail);
             ReportProgress(onProgress, report.MenuApplied
                 ? "原生菜单已覆盖当前全部标签。"
+                : report.MenuInterfaceUnavailable ? "当前客户端未提供可用的菜单接口；界面语言独立验证，不代表整个客户端无法汉化。"
                 : "菜单未通过完整验证，请查看日志中的具体原因。");
 
             AppActivation.VerifySession(report.SessionProcess, CodexProcessManager.Scan(report.SessionInstall));
-            if (report.Complete)
-                report.Message = locale == "zh-CN"
-                    ? "汉化完成：中文界面和当前全部原生菜单已生效。"
-                    : "英文版已启动，语言设置已恢复。";
-            else if (report.LocaleApplied)
-                report.Message = "中文界面已验证，菜单尚未通过完整验证；请查看菜单详情。";
-            else if (report.MenuApplied && locale == "zh-CN")
-                report.Message = "原生菜单已汉化，但中文界面状态未能确认；详情请查看运行日志。";
-            else
-                report.Message = "中文界面和菜单尚未通过完整验证；请查看运行日志。";
+            report.Message = report.StatusMessage(locale);
 
             AppLog.Write("launch.complete message=" + report.Message +
                 " locale=" + report.LocaleApplied + " menu=" + report.MenuApplied);
@@ -355,7 +348,8 @@ namespace CodexZhLauncher
             catch (Exception ex)
             {
                 return Serializer.Serialize(new Dictionary<string, object> {
-                    {"status", "unavailable"}, {"reason", "menu-verification-unavailable"},
+                    {"status", "unavailable"}, {"reason", "menu-interfaces-unavailable"},
+                    {"message", "页面菜单接口不可用，主进程 inspector 未连接。界面语言仍独立验证；未推断整个客户端不支持汉化。"},
                     {"renderer", modern}, {"inspector", ex.Message}
                 });
             }

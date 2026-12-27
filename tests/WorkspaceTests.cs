@@ -27,6 +27,10 @@ internal static class WorkspaceTests {
         RunServiceTransportTests();
         RunFirstInstallTests();
         RunStartupVerificationTests();
+        RunStoreEntrypointTests();
+        var rendererOnly=new LaunchReport{Started=true,LocaleApplied=true,MenuInterfaceUnavailable=true};
+        Check(!rendererOnly.Complete && rendererOnly.StatusMessage("zh-CN").Contains("菜单接口不可用") &&
+            rendererOnly.StatusMessage("zh-CN").Contains("中文界面已验证"),"renderer_localization_survives_missing_menu_interface");
         if(args.Length>0) {
             var live=File.ReadAllText(args[0]);
             foreach(var platform in new[]{"windows","macos"})foreach(var arch in new[]{"x64","arm64"}){
@@ -34,6 +38,23 @@ internal static class WorkspaceTests {
                 Check(p.Length>0,"live_manifest_"+platform+"_"+arch);Console.WriteLine(p.Version+" / "+p.PackageVersion+" / "+p.Sha256);
             }
         }var scriptPath=Environment.GetEnvironmentVariable("CODEX_ZH_TEST_SCRIPT");if(!String.IsNullOrWhiteSpace(scriptPath)&&!String.IsNullOrWhiteSpace(generatedInstallScript))File.WriteAllText(scriptPath,generatedInstallScript,new UTF8Encoding(false));Console.WriteLine("workspace_tests="+count+" passed");return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
+    private static void RunStoreEntrypointTests() {
+        var root=Path.Combine(Path.GetTempPath(),"CodexEntrypoint-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root,"app"));
+        try {
+            File.WriteAllText(Path.Combine(root,"app","ChatGPT.exe"),"fixture");
+            File.WriteAllText(Path.Combine(root,"app","Codex.exe"),"fixture");
+            File.WriteAllText(Path.Combine(root,"AppxManifest.xml"),
+                "<Package><Applications><Application Id='Helper' Executable='app/helper.exe'/><Application Id='App' Executable='app/Codex.exe'/></Applications></Package>");
+            var install=CodexDiscovery.BuildStoreInstall(root,"OpenAI.Codex_2p2nqsd0c76g0","1.2.3.0");
+            Check(install.AppUserModelId=="OpenAI.Codex_2p2nqsd0c76g0!App" && install.ExecutablePath==Path.Combine(root,"app","Codex.exe"),
+                "store_activation_and_verification_use_same_manifest_entrypoint");
+            foreach(var invalid in new[]{"../ChatGPT.exe","app/missing/ChatGPT.exe","app/helper.exe"}) {
+                File.WriteAllText(Path.Combine(root,"AppxManifest.xml"),"<Package><Applications><Application Id='App' Executable='"+invalid+"'/></Applications></Package>");
+                Reject(()=>CodexDiscovery.BuildStoreInstall(root,"OpenAI.Codex_2p2nqsd0c76g0","1.2.3.0"),"invalid_store_entrypoint_never_guessed");
+            }
+        } finally {Directory.Delete(root,true);}
+    }
     private static void RunStartupVerificationTests() {
         var install=new CodexInstall {ExecutablePath=@"C:\fixture\ChatGPT.exe"};
         var identity=new CodexProcessInfo {Id=123,ExecutablePath=install.ExecutablePath,StartTimeUtcTicks=100};
@@ -47,6 +68,10 @@ internal static class WorkspaceTests {
         Func<CodexProbeResult> interrupted=()=>{reads++;return reads==4 ? new CodexProbeResult{Detail="temporary access failure"} : new CodexProbeResult{Identity=identity};};
         result=AppActivation.ConfirmStartedAsync(install,123,interrupted,()=>clock,delay,null).GetAwaiter().GetResult();
         Check(result==identity && clock>=1350,"startup_requires_consecutive_stability_after_transient_failure");
+        clock=0;
+        var aliasInstall=new CodexInstall {ExecutablePath=@"C:/fixture/sub/../ChatGPT.exe"};
+        result=AppActivation.ConfirmStartedAsync(aliasInstall,123,()=>new CodexProbeResult{Identity=identity},()=>clock,delay,null).GetAwaiter().GetResult();
+        Check(result==identity,"startup_normalizes_equivalent_executable_paths");
         clock=0;
         try {
             AppActivation.ConfirmStartedAsync(install,123,()=>new CodexProbeResult{Detail="Win32=5"},()=>clock,delay,null).GetAwaiter().GetResult();

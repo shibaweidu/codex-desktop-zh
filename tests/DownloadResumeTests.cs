@@ -149,6 +149,35 @@ namespace CodexZhLauncher
                     }
                 }
 
+                using (var client = new HttpClient(new FakeMirror((request, attempt) =>
+                {
+                    if (attempt == 1)
+                    {
+                        var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                        redirect.Headers.Location = new Uri("https://fgws3-ocloud.ihep.ac.cn/20830-codex/latest/win-x64?X-Amz-Signature=fixture");
+                        return redirect;
+                    }
+                    check(request.RequestUri.Host == "fgws3-ocloud.ihep.ac.cn" && request.Headers.Range.ToString() == "bytes=2-",
+                        "community_storage_redirect_preserves_resume");
+                    return Partial(bytes.Skip(2).ToArray(), 2, bytes.Length);
+                })))
+                {
+                    var saved = CodexDownloads.DownloadAsync(plan, folder, null, CancellationToken.None, client).GetAwaiter().GetResult();
+                    check(File.ReadAllBytes(saved).SequenceEqual(bytes), "community_storage_redirect_verified_download");
+                    File.Delete(saved);
+                    File.WriteAllBytes(partial, bytes.Take(2).ToArray());
+                }
+
+                foreach (var denied in new[] {
+                    "http://fgws3-ocloud.ihep.ac.cn/20830-codex/latest/win-x64",
+                    "https://fgws3-ocloud.ihep.ac.cn:444/20830-codex/latest/win-x64",
+                    "https://user@fgws3-ocloud.ihep.ac.cn/20830-codex/latest/win-x64",
+                    "https://fgws3-ocloud.ihep.ac.cn/other-bucket/latest/win-x64",
+                    "https://fgws3-ocloud.ihep.ac.cn/20830-codex-evil/latest/win-x64",
+                    "https://fgws3-ocloud.ihep.ac.cn/20830-codex/%2Fother/win-x64",
+                    "https://fgws3-ocloud.ihep.ac.cn.evil.test/20830-codex/latest/win-x64" })
+                    check(!CodexDownloads.IsDownloadAddress(new Uri(denied)), "storage_rejects_unsafe_address");
+
                 var redirectRequests = 0;
                 using (var client = new HttpClient(new FakeMirror((request, attempt) =>
                 {

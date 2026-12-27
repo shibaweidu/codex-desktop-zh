@@ -145,6 +145,8 @@ final class MacCodexDownloads: ObservableObject {
         request = MacInstallRequest(install: install)
         record(status)
         task = Task {
+            let session = MirrorTransport.session()
+            defer { session.invalidateAndCancel() }
             var temporary: URL?
             defer {
                 if let temporary {
@@ -155,9 +157,9 @@ final class MacCodexDownloads: ObservableObject {
             }
             do {
                 let manifest = URL(string: "https://codexapp.agentsmirror.com/latest/manifest")!
-                let (bytes, response) = try await URLSession.shared.bytes(for: URLRequest(url: manifest, timeoutInterval: 30))
+                let (bytes, response) = try await session.bytes(for: URLRequest(url: manifest, timeoutInterval: 30))
                 guard let manifestResponse=response as? HTTPURLResponse,manifestResponse.statusCode==200,
-                      ["codexapp.agentsmirror.com","codexapp-r2.agentsmirror.com","codexapp-s3.agentsmirror.com"].contains(manifestResponse.url?.host ?? "") else { throw WorkspaceServiceError.invalid("版本清单请求失败或重定向到了未许可的来源。") }
+                      MirrorTransport.allows(manifestResponse.url) else { throw WorkspaceServiceError.invalid("版本清单请求失败或重定向到了未许可的来源。") }
                 var data = Data()
                 for try await byte in bytes {
                     guard data.count < 4 * 1024 * 1024 else { throw WorkspaceServiceError.invalid("下载清单过大。") }
@@ -189,10 +191,10 @@ final class MacCodexDownloads: ObservableObject {
                 record("codex.download.begin current=\(install?.version ?? "not-installed") target=\(plan.version)/\(plan.packageVersion) arch=\(architecture) sha256=\(hash)")
                 var archiveRequest = URLRequest(url: address, timeoutInterval: 120)
                 archiveRequest.setValue("CodexZhLauncher/\(LauncherModel.version)", forHTTPHeaderField: "User-Agent")
-                let (downloaded, result) = try await URLSession.shared.download(for: archiveRequest)
+                let (downloaded, result) = try await session.download(for: archiveRequest)
                 temporary = downloaded
                 guard let http = result as? HTTPURLResponse, http.statusCode == 200, http.url?.scheme == "https",
-                      ["codexapp.agentsmirror.com", "codexapp-r2.agentsmirror.com", "codexapp-s3.agentsmirror.com"].contains(http.url?.host ?? "") else {
+                      MirrorTransport.allows(http.url) else {
                     throw WorkspaceServiceError.invalid("更新包下载失败或重定向到了未许可的来源。")
                 }
                 status = "下载完成，正在校验安装包大小和 SHA-256…"
