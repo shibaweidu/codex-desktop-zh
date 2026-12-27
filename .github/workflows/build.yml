@@ -67,7 +67,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
             asset: Codex-Zh-Launcher-macOS-arm64.zip
           - arch: x86_64
             runner: macos-26-intel
