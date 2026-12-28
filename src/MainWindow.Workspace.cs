@@ -72,9 +72,13 @@ namespace CodexZhLauncher
             }
             Grid.SetRow(nav,1); side.Children.Add(nav);
             var bottom = new StackPanel();
-            var sponsor = ActionButton("KAO LA API  ↗\n一站式顶级大模型调用平台\nappkaola.com", delegate { OpenExternal(AppInfo.SponsorUrl); });
+            var sponsor = ActionButton(
+                AppInfo.SponsorName + "  ↗\n" + AppInfo.SponsorDescription + "\n" + new Uri(AppInfo.SponsorUrl).Host,
+                delegate { OpenExternal(AppInfo.SponsorUrl); });
             sponsor.Height=86; sponsor.Margin=new Thickness(0,0,0,18);
-            sponsor.ToolTip=AppInfo.SponsorUrl; AutomationProperties.SetName(sponsor,"KAO LA API，一站式顶级大模型调用平台"); bottom.Children.Add(sponsor);
+            sponsor.ToolTip = AppInfo.SponsorUrl;
+            AutomationProperties.SetName(sponsor, AppInfo.SponsorName + "，" + AppInfo.SponsorDescription);
+            bottom.Children.Add(sponsor);
             workspaceActions = new StackPanel();
             workspaceActions.Children.Add(ActionButton("设置与关于", delegate { new AboutWindow(this, preferences).ShowDialog(); }));
             bottom.Children.Add(workspaceActions);

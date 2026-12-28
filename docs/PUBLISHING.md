@@ -88,7 +88,9 @@ docs/images/codex-desktop-zh-log.png
 
 ## 自动化检查
 
-推送或创建 Pull Request 后，`.github/workflows/build.yml` 会分别执行 Windows 与 macOS 构建：
+**Build and test** 仅在推送到 `dev` 分支时自动运行。创建或更新 Pull Request 不会单独触发构建。GitHub 按推送分支中的工作流配置执行，因此要停用 `main` 的自动打包，也需要将这份 `.github/workflows/build.yml` 同步到 `main`。
+
+也可以在 GitHub Actions 中手动运行以下检查和打包步骤。
 
 1. Release 构建
 2. `--self-test`
@@ -99,9 +101,11 @@ docs/images/codex-desktop-zh-log.png
 
 这些测试不会关闭用户真实运行的 Codex。
 
+开发分支首次推送可使用 `git push -u origin dev`。在 GitHub 仓库的 **Actions → Build and test** 中打开对应提交的运行记录，在 **Artifacts** 区域下载 Windows x64、macOS Apple Silicon 或 macOS Intel 构建包。推送到 `dev` 无需创建版本标签，也不会发布 GitHub Release。
+
 ## 创建 Release
 
-确认 `main` 分支自动化通过后创建并推送版本标签：
+在 GitHub Actions 中手动运行 **Build and test**，确认待发布的 `main` 提交通过检查后，创建并推送版本标签。
 
 ```powershell
 git tag -a v0.5.0 -m "Codex 汉化增强工具 v0.5.0"

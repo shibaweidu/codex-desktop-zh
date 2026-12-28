@@ -67,11 +67,11 @@ struct AboutView: View {
             Spacer()
 
             HStack(spacing: 10) {
-                Button("KAO LA API · 一站式顶级大模型调用平台") { model.openSponsor() }
+                Button("GPTZR API · 一站式顶级大模型调用平台") { model.openSponsor() }
                     .buttonStyle(.plain)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .help("打开 www.appkaola.com")
+                    .help("打开 gpt.zhangrui.xyz")
                 Spacer()
                 Button("反馈支持") { model.openFeedback() }
                 Button("GitHub 仓库") { model.openRepository() }

@@ -139,12 +139,12 @@ struct LauncherView: View {
             Spacer(minLength: 25)
             Button { model.openSponsor() } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack { Text("KAO LA API").font(.system(size: 14, weight: .semibold)); Spacer(); Image(systemName: "arrow.up.right").font(.system(size: 10)) }
+                    HStack { Text("GPTZR API").font(.system(size: 14, weight: .semibold)); Spacer(); Image(systemName: "arrow.up.right").font(.system(size: 10)) }
                     Text("一站式顶级大模型调用平台").font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text("appkaola.com").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Text("gpt.zhangrui.xyz").font(.system(size: 10)).foregroundStyle(.tertiary)
                 }.padding(14).background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
-            }.buttonStyle(.plain).help("打开 www.appkaola.com")
+            }.buttonStyle(.plain).help("打开 gpt.zhangrui.xyz")
             Button { model.showsAbout = true } label: {
                 Label("设置与关于", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
             }.buttonStyle(.plain).padding(.top, 15).disabled(model.working)

@@ -149,7 +149,7 @@ namespace CodexZhLauncher
             var footer = new Grid();
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var sponsor = BuildTextLink("KAO LA API · 一站式顶级大模型调用平台", AppInfo.SponsorUrl);
+            var sponsor = BuildTextLink(AppInfo.SponsorName + " · " + AppInfo.SponsorDescription, AppInfo.SponsorUrl);
             sponsor.VerticalAlignment = VerticalAlignment.Center;
             footer.Children.Add(sponsor);
 
