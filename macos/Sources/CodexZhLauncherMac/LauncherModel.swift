@@ -12,7 +12,7 @@ struct LogEntry: Identifiable {
 @MainActor
 final class LauncherModel: ObservableObject {
     static let version = "0.9.1"
-    static let sponsorURL = URL(string: "https://www.appkaola.com")!
+    static let sponsorURL = URL(string: "https://gpt.zhangrui.xyz")!
 
     @Published private(set) var install: CodexInstall?
     @Published private(set) var runningCount = 0
