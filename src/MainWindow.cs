@@ -88,7 +88,7 @@ namespace CodexZhLauncher
                 AppendLog("工具已启动，正在检测 Codex Desktop。", TextSecondary);
                 await DetectInstallAsync();
                 stateTimer.Start();
-                await CheckForUpdatesOnStartupAsync();
+                if (activePage != "导入 Codex") await CheckForUpdatesOnStartupAsync();
             };
             Closing += OnWorkspaceClosing;
             Closed += delegate { stateTimer.Stop(); if (downloadCancellation != null) downloadCancellation.Cancel(); };

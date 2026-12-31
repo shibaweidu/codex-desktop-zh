@@ -129,6 +129,14 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.count == 1, let id = CodexImport.requestID(urls[0]) else { return }
+        window?.makeKeyAndOrderFront(nil)
+        application.activate(ignoringOtherApps: true)
+        guard !model.working, !model.showsAbout, model.codexImport == nil else { return }
+        model.codexImport = CodexImportRequest(expectedID: id)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -179,6 +187,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 Codex 汉化增强工具", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
+
+        // The AppKit host builds its own menus. Provide the normal text-editing
+        // shortcuts so a key can be pasted into a SecureField with Command-V.
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
 
         let windowItem = NSMenuItem()
         windowItem.title = "窗口"

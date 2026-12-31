@@ -11,6 +11,14 @@ English | [简体中文](README.md)
 
 Localization does not unpack or replace `app.asar`, modify installation files, or read Codex accounts, tokens, and project files. Downloading and deploying a Windows MSIX is a separate operation and does change the registered system installation.
 
+## Import a Codex provider from Sub2API
+
+Use this branch's launcher and the matching Sub2API frontend for **导入 Codex**. The upstream releases linked below predate this integration. On Windows, keep the EXE in a permanent location and enable web links in **导入 Codex**. This registers `codexzh://` for the current user and can be disabled there. On macOS, open the installed app once and use **概览 → 导入 Codex**.
+
+From the API Keys page, choose **Import to Codex** on an active OpenAI or composite key, pick HTTP or WebSocket, then confirm the copy. Only a random ID goes in the URL. The system clipboard receives the configuration including the full key. You can also paste the configuration via the launcher or enter the fields manually. Check the destination carefully before confirming. Restart Codex and open a new conversation.
+
+The importer updates the default model and the managed `codexzh` provider in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) and leaves `auth.json` untouched. The key is stored in plaintext. Protect the file and any `config.toml.codexzh-*.bak` backups. Clear clipboard history and synced copies. To undo a change, quit Codex and restore the original backup.
+
 ## Download
 
 [Windows x64 EXE](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/Codex-Zh-Launcher-Windows-x64.exe) · [macOS Apple Silicon ZIP](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/Codex-Zh-Launcher-macOS-arm64.zip) · [macOS Intel ZIP](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/Codex-Zh-Launcher-macOS-x64.zip) · [SHA256SUMS.txt](https://github.com/shibaweidu/codex-desktop-zh/releases/latest/download/SHA256SUMS.txt)
@@ -49,7 +57,7 @@ Published releases include both Mac architectures. The v0.8.3 localization chang
 - Reports menu labels that need compatibility updates
 - Safely closes a running Codex instance before localization and restart
 - Revalidates the PID, executable path, and start time before termination
-- Provides native dark five-page WPF and SwiftUI interfaces with local diagnostic logs
+- Provides native dark WPF and SwiftUI interfaces with local diagnostic logs
 - Optionally checks GitHub Releases at startup; confirmation starts verified download, replacement, and restart
 - Provides an About view with version, update, support, and repository actions
 - The launcher requires no administrator privileges for normal use; updating Codex under system Applications may request macOS authorization

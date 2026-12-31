@@ -60,7 +60,7 @@ namespace CodexZhLauncher
             brandText.Children.Add(Label("Codex",22,true)); brandText.Children.Add(Label("汉化增强工具",11,false,true)); brand.Children.Add(brandText);
             side.Children.Add(brand);
             var nav = new StackPanel();
-            var names = new[] { "概览", "下载 Codex", "界面汉化", "主题外观", "日志诊断" };
+            var names = new[] { "概览", "下载 Codex", "界面汉化", "导入 Codex", "主题外观", "日志诊断" };
             for (var i=0;i<names.Length;i++)
             {
                 var name = names[i];
@@ -99,6 +99,7 @@ namespace CodexZhLauncher
             footerStatus=Label("正在检测本机安装",11,false,true); footerStatus.Margin=new Thickness(25,10,20,10); foot.Children.Add(footerStatus);
             Grid.SetRow(foot,2); main.Children.Add(foot);
             pages["概览"]=BuildOverviewPage(); pages["下载 Codex"]=BuildDownloadsPage(); pages["界面汉化"]=BuildLocalizationPage();
+            pages["导入 Codex"]=BuildCodexImportPage();
             pages["主题外观"]=BuildThemesPage(); pages["日志诊断"]=BuildDiagnosticsPage();
             ShowPage("概览"); return root;
         }
@@ -450,6 +451,7 @@ namespace CodexZhLauncher
         }
         private void ShowPage(string name)
         {
+            if (activePage == "导入 Codex" && name != activePage) ClearImportSecret();
             activePage=name;
             pageHost.Content=pages[name];
             breadcrumb.Text="工作台 / "+name;
@@ -459,6 +461,7 @@ namespace CodexZhLauncher
                 item.Value.Foreground=item.Key==name?(Brush)Resources["WorkspaceAccent"]:TextSecondary;
             }
             if(name=="下载 Codex") StartCodexMirrorCheck();
+            if(name=="导入 Codex") RefreshImportProtocol();
         }
         private async void StartCodexMirrorCheck(){await CheckAndUpdateCodexAsync(true);}
         private void ApplyToolAccent()

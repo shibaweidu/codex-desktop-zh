@@ -23,6 +23,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var entries: [LogEntry] = []
     @Published var showsRestartConfirmation = false
     @Published var showsAbout = false
+    @Published var codexImport: CodexImportRequest?
     @Published var showsUpdateAlert = false
     @Published var showsUpdateFailureAlert = false
     @Published var showsCodexUpdateConfirmation = false

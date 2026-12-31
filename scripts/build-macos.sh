@@ -32,6 +32,11 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>CodexZhLauncherMac</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>com.codexzh.launcher</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>com.codexzh.launcher.import</string>
+    <key>CFBundleURLSchemes</key><array><string>codexzh</string></array>
+  </dict></array>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Codex 汉化增强工具</string>
   <key>CFBundlePackageType</key><string>APPL</string>

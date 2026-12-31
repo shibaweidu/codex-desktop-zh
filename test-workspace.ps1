@@ -15,6 +15,7 @@ $compilerArgs += (Join-Path $root 'src\CodexServiceUpdate.cs')
 $compilerArgs += (Join-Path $root 'src\CodexProcessProbe.cs')
 $compilerArgs += (Join-Path $root 'src\CodexDiscovery.cs'), (Join-Path $root 'src\ProcessRunner.cs')
 $compilerArgs += (Join-Path $root 'src\CodexInstallPolicy.cs')
+$compilerArgs += (Join-Path $root 'src\CodexImport.cs'), (Join-Path $root 'src\CodexConfigFile.cs'), (Join-Path $root 'tests\CodexImportTests.cs')
 foreach($file in @('src\CodexDownloads.cs','src\CodexPortableManager.cs','src\CodexPortableShortcut.cs','src\AppActivation.cs','src\WorkspaceSettings.cs','src\AppLog.cs','src\Models.cs','src\CodexProcessManager.cs','tests\PortableTests.cs','tests\WorkspaceTests.cs','tests\DownloadResumeTests.cs')) { $compilerArgs += (Join-Path $root $file) }
 & (Join-Path $framework 'csc.exe') $compilerArgs
 if($LASTEXITCODE -ne 0) { throw 'Workspace test compilation failed.' }

@@ -112,6 +112,7 @@ struct LauncherView: View {
             Button("知道了", role: .cancel) {}
         } message: { Text(model.codexUpdateFailureMessage) }
         .sheet(isPresented: $model.showsAbout) { AboutView(model: model) }
+        .sheet(item: $model.codexImport) { request in CodexImportView(request: request) }
     }
 
     private var sidebar: some View {
@@ -174,6 +175,8 @@ struct LauncherView: View {
             }
             HStack {
                 Button("下载与安装") { page = .downloads }.controlSize(.large)
+                Button("导入 Codex") { model.codexImport = CodexImportRequest() }.controlSize(.large)
+                    .disabled(model.working)
                 Button("换个外观") { page = .themes }.controlSize(.large)
             }
             Text("最近操作").font(.system(size: 14, weight: .semibold))

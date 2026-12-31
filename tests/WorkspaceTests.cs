@@ -23,6 +23,7 @@ internal static class WorkspaceTests {
             var script=args[0]=="--write-verifier" ? CodexDownloads.BuildWindowsVerificationScript(verificationPlan,package) : CodexDownloads.BuildWindowsInstallScript(verificationPlan,package,args[0]=="--write-confirmed-installer",args[0]=="--write-system-updater",args[0]=="--write-first-installer");
             File.WriteAllText(args[1],script,new UTF8Encoding(true));return 0;
         }
+        CodexImportTests.Run(Check);
         Run();
         RunServiceTransportTests();
         RunFirstInstallTests();

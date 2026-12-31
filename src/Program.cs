@@ -29,7 +29,17 @@ namespace CodexZhLauncher
                 return;
             }
 
-            if (args.Length > 0)
+            string importId = null;
+            if (args.Length > 0 && args[0] == "--import-codex")
+            {
+                importId = args.Length == 2 ? CodexImport.GetImportId(args[1]) : null;
+                if (importId == null)
+                {
+                    Environment.ExitCode = 2;
+                    return;
+                }
+            }
+            else if (args.Length > 0)
             {
                 AttachConsole(AttachParentProcess);
                 Console.OutputEncoding = Encoding.UTF8;
@@ -51,7 +61,9 @@ namespace CodexZhLauncher
             var app = new Application();
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
             UpdateInstaller.ScheduleCleanup();
-            app.Run(new MainWindow());
+            var window = new MainWindow();
+            if (importId != null) window.OpenCodexImport(importId);
+            app.Run(window);
         }
 
         private static void RunCommand(string[] args)
